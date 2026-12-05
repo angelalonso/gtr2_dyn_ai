@@ -78,9 +78,9 @@ class TrackSelectorDialog:
         search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         # Some Tk builds/themes do not fire the variable trace reliably for the
         # first keystroke, so filter explicitly on key/Return as well.
-        search_entry.bind('<KeyRelease>', lambda e: self.filter_tracks())
-        search_entry.bind('<Return>', lambda e: self.filter_tracks())
-        search_entry.bind('<KP_Enter>', lambda e: self.filter_tracks())
+        search_entry.bind('<KeyRelease>', lambda e: self.filter_tracks(self.search_entry.get()))
+        search_entry.bind('<Return>', lambda e: self.filter_tracks(self.search_entry.get()))
+        search_entry.bind('<KP_Enter>', lambda e: self.filter_tracks(self.search_entry.get()))
         self.search_entry = search_entry
         
         # Track list with scrollbar
@@ -124,9 +124,11 @@ class TrackSelectorDialog:
         self.update_listbox()
         self.status_label.config(text=f"Found {len(self.tracks)} tracks (click to select)")
     
-    def filter_tracks(self):
+    def filter_tracks(self, search_text=None):
         """Filter tracks based on search text (display name or canonical id)."""
-        search_text = self.search_var.get().lower()
+        if search_text is None:
+            search_text = self.search_var.get()
+        search_text = str(search_text or "").strip().lower()
         if search_text:
             self.filtered_tracks = [
                 t for t in self.tracks
@@ -146,10 +148,8 @@ class TrackSelectorDialog:
         self.track_listbox.config(fg='#4CAF50')
         for track in self.filtered_tracks:
             index = self.track_listbox.size()
-            label = self.display_names.get(track, track)
-            if self.display_names.get(track) and self.display_names.get(track) != track:
-                label = f"{label}  ({track})"
-            self.track_listbox.insert(tk.END, label)
+            # Match the visualizer selector: show the canonical track id exactly.
+            self.track_listbox.insert(tk.END, track)
             if track not in self.tracks_with_data:
                 self.track_listbox.itemconfig(index, fg='#888888')
         if not self.filtered_tracks:

@@ -155,9 +155,10 @@ Conventions:
 
 ## 6. Track identity
 
-- **LOG-060** The canonical track id is `Folder/AiwStem`, derived from the AIDB path
-  component after `GameData/Locations/`, for example
-  `GAMEDATA/LOCATIONS/Estoril/3Estoril.AIW` → `Estoril/3Estoril`.
+- **LOG-060** The canonical track id is the path below `GameData/Locations` without the
+  `.AIW` extension. Two-part layouts are `Folder/Stem` (for example
+  `Estoril/3Estoril`); nested layouts keep the full path (for example
+  `WatkinsGlen/Long/GlenLong`).
 - **LOG-061** The same canonical string is the key used in `data_points.track`,
   `race_sessions.track_name`, `formulas.track`, `user_laptimes.track`, and
   `applied_ratios.track`.
@@ -171,22 +172,26 @@ Conventions:
   `Folder/Stem` id found from AIW files under `GameData/Locations`. `data_points` is the
   primary database source; if it is empty, `race_sessions` is used; `formulas` tracks are
   added. Tracks with no data are therefore selectable and are marked grey in the selectors.
-- **LOG-064A** The user-visible track name is taken from the GDB file next to the AIW
-  (`TrackName = ...`), not from the database. Canonical `Folder/Stem` remains the internal
-  key for `data_points`, `race_sessions`, `formulas`, `user_laptimes`, `applied_ratios`,
-  and `favourite_ratios`. If no GDB/TrackName is found, the canonical id is displayed.
-- **LOG-064B** Search in the main and visualizer track dialogs matches both the GDB display
-  name and the canonical id, case-insensitively. It filters while typing and on Enter.
-  Car-class dialogs also have a case-insensitive search field.
+- **LOG-064A** The user-visible track name in headers/titles is taken from the GDB file next
+  to the AIW (`TrackName = ...`), not from the database. Canonical `Folder/Stem` (or nested
+  `Folder/Subfolder/Stem`) remains the internal key for `data_points`, `race_sessions`,
+  `formulas`, `user_laptimes`, `applied_ratios`, and `favourite_ratios`. If no
+  GDB/TrackName is found, the canonical id is displayed in the header.
+- **LOG-064B** Track selector lists display the canonical id exactly, including nested
+  layouts (`WatkinsGlen/Long/GlenLong`), matching the visualizer's list format. Search in
+  the main and visualizer track dialogs matches both the GDB display name and the canonical
+  id, case-insensitively. It filters while typing and on Enter. Car-class dialogs also have
+  a case-insensitive search field.
 - **LOG-065** Renaming/merging/deleting a track in setup updates `data_points`,
   `race_sessions.track_name`, `formulas`, `user_laptimes`, `applied_ratios`, and
   `favourite_ratios`. It does not update `race_sessions.track_folder`,
   `race_sessions.aiw_file`, or the AIW filename.
-- **LOG-066** Future race results are always keyed from the AIDB path as
-  `Folder/Stem`. The user-visible name comes from the GDB `TrackName`, so a GDB rename is
-  picked up automatically without duplicating data. Manually changing the canonical
-  database key in setup is only stable when the chosen name still resolves to the same AIW
-  file; arbitrary display names should be changed in the GDB, not in the database.
+- **LOG-066** Future race results are always keyed from the AIDB path below Locations
+  (full nested path + stem). The user-visible header name comes from the GDB `TrackName`,
+  so a GDB rename is picked up automatically without duplicating data. Manually changing
+  the canonical database key in setup is only stable when the chosen name still resolves to
+  the same AIW file; arbitrary display names should be changed in the GDB, not in the
+  database.
 - **LOG-067** Setup can derive a canonical name by browsing to an AIW file. The user can
   copy that name into the rename field.
 
@@ -632,8 +637,9 @@ path used by the CLI). It implements the pipeline directly, as follows.
 ## 22. Cross-component consistency rules
 
 - **LOG-260** The same track/class/session string keys must be used by main, setup,
-  visualizer, and CLI. Track id is canonical `Folder/Stem`; session is `qual`/`race`;
-  class is the classification result or `Unknown`. The user-visible track name is the GDB
+  visualizer, and CLI. Track id is the canonical path below Locations
+  (`Folder/Stem` or nested `Folder/Subfolder/Stem`); session is `qual`/`race`; class is the
+  classification result or `Unknown`. The user-visible header track name is the GDB
   `TrackName`, resolved on display only.
 - **LOG-260A** The main window shows `AI Level (PLR)` from the PLR `AI Driver Strength`.
   This is independent from the two AIW ratios and is additional information only.
@@ -649,8 +655,8 @@ path used by the CLI). It implements the pipeline directly, as follows.
 - **LOG-264** A vehicle move changes data-point ownership and deletes affected class
   formulas. Applied ratios and favourites are not changed by the move.
 - **LOG-265** Track display names come from GDB `TrackName`; database keys remain
-  canonical `Folder/Stem`. Renaming a canonical database key is only safe when it still
-  resolves to the same AIW file.
+  canonical paths below Locations. Renaming a canonical database key is only safe when it
+  still resolves to the same AIW file.
 - **LOG-266** The auto-calculation toggle is a global runtime switch and is not persisted.
   A per-combo favourite is persistent, freezes only that session's ratio, and skips both
   automatic result processing and AI-target recalculation for that session.

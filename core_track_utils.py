@@ -18,6 +18,9 @@ def normalize_track_from_path(aiw_relative_path: str) -> Tuple[str, str, str]:
     
     Input: "GAMEDATA/LOCATIONS/Estoril/3Estoril.AIW"
     Returns: ("Estoril/3Estoril", "Estoril", "3Estoril")
+
+    Input: "GAMEDATA/LOCATIONS/WatkinsGlen/Long/GlenLong.AIW"
+    Returns: ("WatkinsGlen/Long/GlenLong", "Long", "GlenLong")
     
     Args:
         aiw_relative_path: Path like from AIDB in raceresults.txt
@@ -30,8 +33,23 @@ def normalize_track_from_path(aiw_relative_path: str) -> Tuple[str, str, str]:
     
     # Normalize path separators
     normalized = str(aiw_relative_path).replace('\\', '/')
-    
-    # Extract filename
+
+    # If the path contains GameData/Locations, keep the full layout path
+    # below Locations. Nested layouts such as
+    # WatkinsGlen/Long/GlenLong.AIW must stay "WatkinsGlen/Long/GlenLong".
+    parts = [part for part in normalized.split('/') if part]
+    lower_parts = [part.lower() for part in parts]
+    if 'locations' in lower_parts:
+        locations_index = lower_parts.index('locations')
+        rel_parts = parts[locations_index + 1:]
+        if rel_parts:
+            aiw_stem = Path(rel_parts[-1]).stem
+            folder_parts = rel_parts[:-1]
+            canonical_id = "/".join(folder_parts + [aiw_stem])
+            folder_name = folder_parts[-1] if folder_parts else ""
+            return canonical_id, folder_name, aiw_stem
+
+    # Extract filename (fallback for paths without GameData/Locations)
     path = Path(normalized)
     aiw_stem = path.stem
     folder_name = path.parent.name if path.parent.name else ""

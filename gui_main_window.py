@@ -527,17 +527,19 @@ class MainWindowTk:
         search_entry = tk.Entry(search_frame, textvariable=search_var, bg='#3c3c3c',
                                 fg='white', relief=tk.FLAT)
         search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
-        search_entry.bind('<KeyRelease>', lambda e: refresh_list())
-        search_entry.bind('<Return>', lambda e: refresh_list())
-        search_entry.bind('<KP_Enter>', lambda e: refresh_list())
+        search_entry.bind('<KeyRelease>', lambda e: refresh_list(search_entry.get()))
+        search_entry.bind('<Return>', lambda e: refresh_list(search_entry.get()))
+        search_entry.bind('<KP_Enter>', lambda e: refresh_list(search_entry.get()))
 
         listbox = tk.Listbox(dialog, bg='#1e1e1e', fg='#4CAF50',
                              font=('Courier', 11))
         listbox.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
         filtered_choices = []
 
-        def refresh_list(*args):
-            search_text = search_var.get().lower()
+        def refresh_list(search_text=None):
+            if search_text is None:
+                search_text = search_var.get()
+            search_text = str(search_text or "").strip().lower()
             filtered_choices.clear()
             listbox.delete(0, tk.END)
             for choice in choices:
@@ -566,7 +568,7 @@ class MainWindowTk:
             self._update_status_safe(f"Car class selected: {self.current_vehicle_class}")
             dialog.destroy()
 
-        search_var.trace_add('write', refresh_list)
+        search_var.trace_add('write', lambda *args: refresh_list())
         refresh_list()
         search_entry.focus_set()
 

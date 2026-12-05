@@ -43,6 +43,8 @@ class TestTrackDisplayNames(unittest.TestCase):
                 get_track_display_name("WatkinsGlen/Long/GlenLong", base),
                 "Watkins Glen Long",
             )
+            self.assertIn("WatkinsGlen/Long/GlenLong", get_available_tracks(base, None))
+            self.assertNotIn("Long/GlenLong", get_available_tracks(base, None))
             # Legacy two-part id still resolves via the recursive fallback.
             self.assertEqual(
                 get_track_display_name("Long/GlenLong", base),

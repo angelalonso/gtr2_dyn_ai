@@ -219,7 +219,7 @@ class TrackClassSelector(QWidget):
                 display = self._display_track(track)
                 if needle and needle not in track.lower() and needle not in display.lower():
                     continue
-                item = QListWidgetItem(display)
+                item = QListWidgetItem(track)
                 item.setData(Qt.UserRole, track)
                 item.setForeground(QBrush(QColor(
                     "#4CAF50" if track in self.tracks_with_data else "#888888"

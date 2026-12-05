@@ -152,10 +152,10 @@ Conventions used below:
   Clicking a row selects it and closes the dialog. Escape cancels.
 - **GUI-051** The track list MUST be built from the database tracks **and every AIW file
   found under `GameData/Locations`**. Tracks with existing data MUST be shown in green;
-  tracks with no data MUST be selectable and shown in grey. The list MUST display the GDB
-  `TrackName` (with the canonical `Folder/Stem` id in parentheses when different). The
-  dialog status MUST show `Found <n> tracks (click to select)`; no matches shows
-  `No tracks found`.
+  tracks with no data MUST be selectable and shown in grey. The list MUST display the
+  canonical track id exactly as the visualizer does (for example
+  `WatkinsGlen/Long/GlenLong`). The dialog status MUST show
+  `Found <n> tracks (click to select)`; no matches shows `No tracks found`.
 - **GUI-052** The track dialog search MUST filter the visible list case-insensitively and
   update the list as text is typed and when Enter is pressed. It MUST match both the GDB
   display name and the canonical id. A track with no data MUST still be findable.
@@ -397,7 +397,9 @@ Conventions used below:
 - **GUI-230** `Change` track MUST open a modal list with a search entry and a
   single-selection list. `Change` class MUST open a searchable list showing
   `Class [Data x.x/10]`. Both dialogs MUST filter case-insensitively and MUST match the
-  GDB display name as well as the canonical track id.
+  GDB display name as well as the canonical track id. The track list itself MUST display
+  the canonical track id (for example `WatkinsGlen/Long/GlenLong`), the same format as
+  the main screen's track selector.
 - **GUI-231** The track/class dialogs MUST offer tracks/classes with no data as well.
   Tracks/classes with no data MUST be selectable and shown in grey. Selecting one MUST
   load the empty/default graph and panels, not crash.

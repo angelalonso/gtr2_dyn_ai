@@ -119,7 +119,11 @@ class VehicleClassesManager:
         return " ".join("".join(c.lower() if c.isalnum() else " " for c in value).split())
 
     def _reconcile_database(self, previous_data: dict) -> None:
-        """Move provenance-aware points when a car changes class."""
+        """Move provenance-aware points when a car changes class.
+
+        Affected class formulas are deleted so the next calculation rebuilds
+        them from the remaining/moved data instead of keeping a stale curve.
+        """
         old_classes = {
             self._vehicle_key(vehicle): class_name
             for class_name, class_data in previous_data.items()
@@ -130,11 +134,12 @@ class VehicleClassesManager:
             for class_name, class_data in self.data.items()
             for vehicle in class_data.get("vehicles", [])
         }
-        changed = {
-            key: new_classes.get(key, "Unknown")
-            for key in set(old_classes) | set(new_classes)
-            if new_classes.get(key, "Unknown") != old_classes.get(key, "Unknown")
-        }
+        changed = {}
+        for key in set(old_classes) | set(new_classes):
+            old_class = old_classes.get(key, "Unknown")
+            new_class = new_classes.get(key, "Unknown")
+            if new_class != old_class:
+                changed[key] = (old_class, new_class)
         if not changed:
             return
 
@@ -145,14 +150,54 @@ class VehicleClassesManager:
                 return
             if "vehicle_name" not in columns:
                 conn.execute("ALTER TABLE data_points ADD COLUMN vehicle_name TEXT")
-            for vehicle_key, class_name in changed.items():
-                cursor = conn.execute("SELECT DISTINCT vehicle_name FROM data_points WHERE vehicle_name IS NOT NULL")
-                for (vehicle_name,) in cursor.fetchall():
-                    if self._vehicle_key(vehicle_name) == vehicle_key:
-                        conn.execute(
-                            "UPDATE data_points SET vehicle_class = ? WHERE vehicle_name = ?",
-                            (class_name, vehicle_name),
-                        )
+
+            affected = set()
+            vehicle_rows = conn.execute(
+                "SELECT DISTINCT vehicle_name FROM data_points WHERE vehicle_name IS NOT NULL"
+            ).fetchall()
+            for vehicle_key, (old_class, new_class) in changed.items():
+                for (vehicle_name,) in vehicle_rows:
+                    if self._vehicle_key(vehicle_name) != vehicle_key:
+                        continue
+                    tracks = [
+                        row[0] for row in conn.execute(
+                            "SELECT DISTINCT track FROM data_points WHERE vehicle_name = ?",
+                            (vehicle_name,),
+                        ).fetchall()
+                    ]
+                    conn.execute(
+                        "UPDATE data_points SET vehicle_class = ? WHERE vehicle_name = ?",
+                        (new_class, vehicle_name),
+                    )
+                    for track in tracks:
+                        if old_class != new_class:
+                            affected.add((track, old_class))
+                            affected.add((track, new_class))
+            for track, class_name in affected:
+                conn.execute(
+                    "DELETE FROM formulas WHERE track = ? AND vehicle_class = ?",
+                    (track, class_name),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _rename_vehicle_data(self, old_name: str, new_name: str) -> None:
+        """Keep historical data-point provenance in sync with a vehicle rename."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(data_points)")]
+            if "vehicle_name" not in columns:
+                return
+            old_key = self._vehicle_key(old_name)
+            for (vehicle_name,) in conn.execute(
+                "SELECT DISTINCT vehicle_name FROM data_points WHERE vehicle_name IS NOT NULL"
+            ).fetchall():
+                if self._vehicle_key(vehicle_name) == old_key:
+                    conn.execute(
+                        "UPDATE data_points SET vehicle_name = ? WHERE vehicle_name = ?",
+                        (new_name, vehicle_name),
+                    )
             conn.commit()
         finally:
             conn.close()
@@ -268,6 +313,14 @@ class VehicleClassesManager:
             idx = vehicles.index(old_name)
             vehicles[idx] = new_name
             vehicles.sort()
+            self._rename_vehicle_data(old_name, new_name)
+            # Treat a rename as the same vehicle for reconciliation purposes.
+            for class_data in self._saved_data.values():
+                saved_vehicles = class_data.get("vehicles", [])
+                if old_name in saved_vehicles:
+                    saved_idx = saved_vehicles.index(old_name)
+                    saved_vehicles[saved_idx] = new_name
+                    saved_vehicles.sort()
             return self.save()
         return False
     

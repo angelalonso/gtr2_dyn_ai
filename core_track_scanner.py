@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import List, Optional
 import sqlite3
 
+from core_track_utils import get_canonical_track_id, split_canonical_track_id
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,6 +49,36 @@ def scan_tracks_from_filesystem(base_path: Path) -> List[str]:
                     break
     
     return sorted(tracks)
+
+
+def scan_track_ids_from_filesystem(base_path: Path) -> List[str]:
+    """Return canonical ``Folder/Stem`` ids for every AIW file on disk."""
+    track_ids = set()
+
+    if not base_path or not Path(base_path).exists():
+        logger.warning(f"Base path not found: {base_path}")
+        return []
+
+    base_path = Path(base_path)
+    locations_dir = None
+    for name in ("GameData", "GAMEDATA"):
+        candidate = base_path / name / "Locations"
+        if candidate.exists():
+            locations_dir = candidate
+            break
+    if not locations_dir:
+        logger.warning("Locations directory not found under %s", base_path)
+        return []
+
+    for aiw_file in locations_dir.rglob("*"):
+        if not aiw_file.is_file() or aiw_file.suffix.lower() != ".aiw":
+            continue
+        if "_ORIGINAL" in aiw_file.stem.upper():
+            continue
+        canonical = get_canonical_track_id(aiw_file, base_path)
+        if canonical:
+            track_ids.add(canonical)
+    return sorted(track_ids)
 
 
 def scan_tracks_from_database(db_path: str) -> List[str]:
@@ -96,23 +128,33 @@ def scan_tracks_from_database(db_path: str) -> List[str]:
     return tracks
 
 
+def get_tracks_with_data(db_path: Optional[str] = None) -> set:
+    """Return the set of canonical track ids that already have database data."""
+    if not db_path:
+        return set()
+    return set(scan_tracks_from_database(db_path))
+
+
 def get_available_tracks(base_path: Path, db_path: str = None) -> List[str]:
     """
-    Get available tracks from the database only.
-    Filesystem tracks are NOT included unless they have data in the database.
-    
+    Get available tracks from the database and the filesystem.
+
+    Tracks without data are included so they can be selected and shown as
+    empty states. Database tracks and filesystem tracks are merged and sorted.
+
     Args:
-        base_path: GTR2 installation path (unused, kept for compatibility)
-        db_path: Path to database for tracks
-    
+        base_path: GTR2 installation path
+        db_path: Optional path to database for tracks
+
     Returns:
-        Sorted list of unique track names from database
+        Sorted list of unique canonical track ids
     """
-    if not db_path:
-        return []
-    
-    db_tracks = scan_tracks_from_database(db_path)
-    return sorted(db_tracks)
+    tracks = set()
+    if db_path:
+        tracks.update(scan_tracks_from_database(db_path))
+    if base_path:
+        tracks.update(scan_track_ids_from_filesystem(base_path))
+    return sorted(tracks)
 
 
 def find_aiw_file_for_track(track_name: str, base_path: Path) -> Optional[Path]:
@@ -152,42 +194,64 @@ def find_aiw_file_for_track(track_name: str, base_path: Path) -> Optional[Path]:
         return None
     
     track_lower = track_name.lower()
+    folder_parts, aiw_stem = split_canonical_track_id(track_name)
+    if not folder_parts:
+        folder_parts = [track_name]
+    folder_name = folder_parts[-1]
     
-    # Extract folder name if track_name is in canonical format "Folder/Stem"
-    if '/' in track_name:
-        parts = track_name.split('/')
-        folder_name = parts[0]
-        aiw_stem = parts[1] if len(parts) > 1 else folder_name
-    else:
-        folder_name = track_name
-        aiw_stem = track_name
-    
-    logger.debug(f"find_aiw_file_for_track: looking for folder='{folder_name}', stem='{aiw_stem}'")
-    
-    # First, look for exact folder name match
-    for track_dir in locations_dir.iterdir():
-        if track_dir.is_dir() and track_dir.name.lower() == folder_name.lower():
-            # Look for AIW file that matches the stem
-            expected_name = f"{aiw_stem}.aiw"
-            for aiw_file in track_dir.iterdir():
-                if aiw_file.is_file() and aiw_file.name.lower() == expected_name.lower():
-                    logger.info(f"find_aiw_file_for_track: found exact match: {aiw_file}")
-                    return aiw_file
-                
-            # Do not silently choose between multiple layouts.
-            candidates = [
-                file_path for file_path in track_dir.iterdir()
-                if file_path.is_file() and file_path.suffix.lower() == ".aiw"
-            ]
-            if len(candidates) == 1:
-                logger.info(f"find_aiw_file_for_track: found AIW in folder: {candidates[0]}")
-                return candidates[0]
-            if len(candidates) > 1:
-                logger.error(
-                    "Multiple AIW layouts found for %s; specify the canonical layout",
-                    track_name,
-                )
+    logger.debug(
+        "find_aiw_file_for_track: looking for folders=%s, stem='%s'",
+        folder_parts, aiw_stem,
+    )
+
+    def descend(parts):
+        current = locations_dir
+        for part in parts:
+            next_dir = None
+            if current.exists() and current.is_dir():
+                for candidate_dir in current.iterdir():
+                    if candidate_dir.is_dir() and candidate_dir.name.lower() == part.lower():
+                        next_dir = candidate_dir
+                        break
+            if next_dir is None:
                 return None
+            current = next_dir
+        return current
+
+    def check_folder(track_dir):
+        if not track_dir or not track_dir.exists() or not track_dir.is_dir():
+            return None
+        expected_name = f"{aiw_stem}.aiw"
+        for aiw_file in track_dir.iterdir():
+            if aiw_file.is_file() and aiw_file.name.lower() == expected_name.lower():
+                logger.info(f"find_aiw_file_for_track: found exact match: {aiw_file}")
+                return aiw_file
+
+        # Do not silently choose between multiple layouts.
+        candidates = [
+            file_path for file_path in track_dir.iterdir()
+            if file_path.is_file() and file_path.suffix.lower() == ".aiw"
+        ]
+        if len(candidates) == 1:
+            logger.info(f"find_aiw_file_for_track: found AIW in folder: {candidates[0]}")
+            return candidates[0]
+        if len(candidates) > 1:
+            logger.error(
+                "Multiple AIW layouts found for %s; specify the canonical layout",
+                track_name,
+            )
+        return None
+
+    # First, try the full canonical folder path (supports nested layouts).
+    found = check_folder(descend(folder_parts))
+    if found:
+        return found
+
+    # Then support legacy ids that only used the last folder name.
+    if len(folder_parts) > 1:
+        found = check_folder(descend([folder_name]))
+        if found:
+            return found
     
     # Second, look for folder where AIW stem exactly matches track name
     for track_dir in locations_dir.iterdir():
@@ -213,7 +277,9 @@ def find_aiw_file_for_track(track_name: str, base_path: Path) -> Optional[Path]:
     # Fourth, try recursive search in all Locations subdirectories
     for ext in [".AIW", ".aiw"]:
         for aiw_file in locations_dir.rglob(f"*{ext}"):
-            if aiw_file.stem.lower() == track_lower or aiw_file.stem.lower() == folder_name.lower():
+            if (aiw_file.stem.lower() == track_lower
+                    or aiw_file.stem.lower() == aiw_stem.lower()
+                    or aiw_file.stem.lower() == folder_name.lower()):
                 logger.info(f"find_aiw_file_for_track: found by recursive search: {aiw_file}")
                 return aiw_file
     

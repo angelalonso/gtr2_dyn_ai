@@ -26,11 +26,13 @@ from core_aiw_utils import update_aiw_ratio
 from core_config import (
     get_config_with_defaults, get_results_directory_path, get_poll_interval,
     get_db_path, create_default_config_if_missing, get_base_path,
-    get_ratio_limits, update_base_path, get_nr_last_user_laptimes, save_config
+    get_ratio_limits, update_base_path, get_nr_last_user_laptimes, save_config,
+    get_plr_ai_level,
 )
 from core_data_extraction import RaceData
 from core_autopilot import AutopilotManager, get_vehicle_class, load_vehicle_classes
 from core_user_laptimes import UserLapTimesManager
+from core_track_utils import get_track_display_name
 from gui_base_path_dialog import BasePathSelectionDialog
 from gui_file_monitor import FileMonitorDaemon
 
@@ -73,6 +75,7 @@ class MainWindowTk:
         self.race_b = 70.0
         
         self.current_track = ""
+        self.current_track_display = ""
         self.current_vehicle = ""
         self.current_vehicle_class = ""
         self.vehicle_class_manually_selected = False
@@ -148,6 +151,7 @@ class MainWindowTk:
             self.start_daemon()
         
         self.track_label.config(text="- No Track Selected -")
+        self._update_ai_level_display()
     
     def _process_gui_queue(self):
         """Process pending GUI updates from background threads"""
@@ -259,6 +263,11 @@ class MainWindowTk:
                                       font=('Arial', 10, 'bold'), relief=tk.FLAT, padx=12, pady=4,
                                       command=self.manual_track_selection)
         select_track_btn.pack(side=tk.LEFT, padx=(10, 0), pady=5)
+
+        self.ai_level_label = tk.Label(
+            track_container, text="AI Level (PLR): --", bg='#2b2b2b', fg='#4CAF50',
+            font=('Arial', 10, 'bold'))
+        self.ai_level_label.pack(side=tk.LEFT, padx=(20, 5), pady=5)
         
         # Car class container
         class_container = tk.Frame(header_frame, bg='#2b2b2b', relief=tk.FLAT, bd=0)
@@ -378,6 +387,75 @@ class MainWindowTk:
         logger.info("UI setup complete")
         self._update_read_countdown()
     
+    def _track_display_name(self, track: str) -> str:
+        if not track:
+            return ""
+        base_path = get_base_path(self.config_file)
+        if base_path:
+            return get_track_display_name(track, base_path)
+        return track
+
+    def _set_track_label(self, track: str):
+        self.current_track = track
+        self.current_track_display = self._track_display_name(track)
+        self.track_label.config(text=self.current_track_display or "- No Track Selected -")
+        if self.current_track_display:
+            self.root.title(f"GTR2 Dynamic AI - {self.current_track_display}")
+        else:
+            self.root.title("GTR2 Dynamic AI")
+
+    def _update_ai_level_display(self):
+        if not hasattr(self, 'ai_level_label'):
+            return
+        level = get_plr_ai_level(self.config_file)
+        if level is None:
+            self.ai_level_label.config(text="AI Level (PLR): --", fg='#888')
+        else:
+            self.ai_level_label.config(text=f"AI Level (PLR): {level:g}", fg='#4CAF50')
+
+    def _reset_combo_values(self):
+        """Clear displayed data before loading a different combo."""
+        self.qual_best_ai = None
+        self.qual_worst_ai = None
+        self.race_best_ai = None
+        self.race_worst_ai = None
+        self.user_qualifying_sec = 0.0
+        self.user_best_lap_sec = 0.0
+        self.last_qual_ratio = None
+        self.last_race_ratio = None
+        self.qual_read_ratio = None
+        self.race_read_ratio = None
+        self.original_qual_ratio = None
+        self.original_race_ratio = None
+        self.qual_a = DEFAULT_A_VALUE
+        self.race_a = DEFAULT_A_VALUE
+        self.qual_b = 70.0
+        self.race_b = 70.0
+        self.qual_formula_confidence = 0.0
+        self.qual_formula_points = 0
+        self.qual_formula_avg_error = 0.0
+        self.race_formula_confidence = 0.0
+        self.race_formula_points = 0
+        self.race_formula_avg_error = 0.0
+        if self.qual_panel:
+            self.qual_panel.update_ratio(None)
+            self.qual_panel.update_ai_range(None, None)
+            self.qual_panel.update_user_time(None)
+            self.qual_panel.update_formula(self.qual_a, self.qual_b)
+            self.qual_panel.update_accuracy(0, 0, 0.0)
+            self.qual_panel.set_favourite(False)
+            self.qual_panel.previous_ratio = None
+            self.qual_panel.revert_btn.config(state=tk.DISABLED)
+        if self.race_panel:
+            self.race_panel.update_ratio(None)
+            self.race_panel.update_ai_range(None, None)
+            self.race_panel.update_user_time(None)
+            self.race_panel.update_formula(self.race_a, self.race_b)
+            self.race_panel.update_accuracy(0, 0, 0.0)
+            self.race_panel.set_favourite(False)
+            self.race_panel.previous_ratio = None
+            self.race_panel.revert_btn.config(state=tk.DISABLED)
+
     def manual_track_selection(self):
         """Open dialog for manual track selection"""
         base_path = get_base_path(self.config_file)
@@ -399,11 +477,10 @@ class MainWindowTk:
         
         if selected_track:
             logger.info(f"Manually selected track: {selected_track}")
-            self.current_track = selected_track
-            self.track_label.config(text=selected_track)
+            self._reset_combo_values()
+            self._set_track_label(selected_track)
             self._update_data_quality_display()
             self._update_ai_target_button()
-            self.root.title(f"GTR2 Dynamic AI - {selected_track}")
             
             # Verify AIW file exists and store its path
             from core_track_scanner import find_aiw_file_for_track
@@ -425,7 +502,7 @@ class MainWindowTk:
             self.update_display()
             self.load_selected_combo_ratios()
             
-            self._update_status_safe(f"Track selected: {selected_track}")
+            self._update_status_safe(f"Track selected: {self.current_track_display}")
 
     def manual_vehicle_class_selection(self):
         """Select a vehicle class for viewing and ratio history."""
@@ -436,24 +513,49 @@ class MainWindowTk:
 
         dialog = tk.Toplevel(self.root)
         dialog.title("Select Car Class")
-        dialog.geometry("400x350")
+        dialog.geometry("430x420")
         dialog.configure(bg='#2b2b2b')
         dialog.transient(self.root)
         dialog.grab_set()
         tk.Label(dialog, text="Select Car Class", bg='#2b2b2b', fg='#FFA500',
                  font=('Arial', 16, 'bold')).pack(pady=15)
+
+        search_frame = tk.Frame(dialog, bg='#2b2b2b')
+        search_frame.pack(fill=tk.X, padx=20)
+        tk.Label(search_frame, text="Search:", bg='#2b2b2b', fg='white').pack(side=tk.LEFT)
+        search_var = tk.StringVar()
+        search_entry = tk.Entry(search_frame, textvariable=search_var, bg='#3c3c3c',
+                                fg='white', relief=tk.FLAT)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
+        search_entry.bind('<KeyRelease>', lambda e: refresh_list())
+        search_entry.bind('<Return>', lambda e: refresh_list())
+        search_entry.bind('<KP_Enter>', lambda e: refresh_list())
+
         listbox = tk.Listbox(dialog, bg='#1e1e1e', fg='#4CAF50',
                              font=('Courier', 11))
         listbox.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
-        for choice in choices:
-            quality = self.db.get_data_quality(self.current_track, choice) if self.current_track else {}
-            listbox.insert(tk.END, f"{choice}  [Data {quality.get('score', 0.0):.1f}/10]")
+        filtered_choices = []
+
+        def refresh_list(*args):
+            search_text = search_var.get().lower()
+            filtered_choices.clear()
+            listbox.delete(0, tk.END)
+            for choice in choices:
+                if search_text and search_text not in choice.lower():
+                    continue
+                quality = self.db.get_data_quality(self.current_track, choice) if self.current_track else {}
+                has_data = int(quality.get('total_points', 0)) > 0
+                filtered_choices.append(choice)
+                index = listbox.size()
+                listbox.insert(tk.END, f"{choice}  [Data {quality.get('score', 0.0):.1f}/10]")
+                listbox.itemconfig(index, fg='#4CAF50' if has_data else '#888888')
 
         def select(event=None):
             selection = listbox.curselection()
-            if not selection:
+            if not selection or selection[0] >= len(filtered_choices):
                 return
-            self.current_vehicle_class = choices[selection[0]]
+            self._reset_combo_values()
+            self.current_vehicle_class = filtered_choices[selection[0]]
             self.vehicle_class_manually_selected = True
             self.car_class_label.config(text=self.current_vehicle_class)
             self._update_data_quality_display()
@@ -463,6 +565,10 @@ class MainWindowTk:
             self.update_display()
             self._update_status_safe(f"Car class selected: {self.current_vehicle_class}")
             dialog.destroy()
+
+        search_var.trace_add('write', refresh_list)
+        refresh_list()
+        search_entry.focus_set()
 
         listbox.bind('<Double-Button-1>', select)
         tk.Button(dialog, text="Select", command=select, bg='#2196F3', fg='white',
@@ -538,6 +644,7 @@ class MainWindowTk:
         qual_formula = self.autopilot_manager.formula_manager.get_formula_by_class(
             self.current_track, self.current_vehicle_class, "qual")
         if qual_formula and qual_formula.is_valid():
+            self.qual_a = qual_formula.a
             self.qual_b = qual_formula.b
             self.qual_formula_confidence = qual_formula.confidence
             self.qual_formula_points = qual_formula.data_points_used
@@ -548,10 +655,19 @@ class MainWindowTk:
                     self.qual_formula_points,
                     self.qual_formula_avg_error
                 )
+        else:
+            self.qual_a = DEFAULT_A_VALUE
+            self.qual_b = 70.0
+            self.qual_formula_confidence = 0.0
+            self.qual_formula_points = 0
+            self.qual_formula_avg_error = 0.0
+            if self.qual_panel:
+                self.qual_panel.update_accuracy(0, 0, 0.0)
         
         race_formula = self.autopilot_manager.formula_manager.get_formula_by_class(
             self.current_track, self.current_vehicle_class, "race")
         if race_formula and race_formula.is_valid():
+            self.race_a = race_formula.a
             self.race_b = race_formula.b
             self.race_formula_confidence = race_formula.confidence
             self.race_formula_points = race_formula.data_points_used
@@ -562,6 +678,14 @@ class MainWindowTk:
                     self.race_formula_points,
                     self.race_formula_avg_error
                 )
+        else:
+            self.race_a = DEFAULT_A_VALUE
+            self.race_b = 70.0
+            self.race_formula_confidence = 0.0
+            self.race_formula_points = 0
+            self.race_formula_avg_error = 0.0
+            if self.race_panel:
+                self.race_panel.update_accuracy(0, 0, 0.0)
     
     def load_aiw_ratios(self):
         logger.debug(f"load_aiw_ratios called, current_track={self.current_track}")
@@ -616,6 +740,23 @@ class MainWindowTk:
             if "race" in saved:
                 self._update_race_ratio(saved["race"])
                 self._update_race_read_ratio(saved["race"])
+
+            favourites = self.db.get_favourite_ratios(
+                self.current_track, self.current_vehicle_class
+            )
+            if "qual" in favourites:
+                self._update_qual_ratio(favourites["qual"])
+                self.qual_panel.set_favourite(True)
+            else:
+                self.qual_panel.set_favourite(False)
+            if "race" in favourites:
+                self._update_race_ratio(favourites["race"])
+                self.race_panel.set_favourite(True)
+            else:
+                self.race_panel.set_favourite(False)
+        else:
+            self.qual_panel.set_favourite(False)
+            self.race_panel.set_favourite(False)
     
     def find_aiw_file(self, track_name: str) -> Optional[Path]:
         """Find AIW file for a track using the shared utility"""
@@ -857,6 +998,13 @@ class MainWindowTk:
         updates = []
         missing_laptimes = []
         for session_type, ratio_name in (("qual", "QualRatio"), ("race", "RaceRatio")):
+            if self.db.get_favourite_ratio(
+                    self.current_track, self.current_vehicle_class, session_type
+            ) is not None:
+                logger.info(
+                    "AI target %s skipped: ratio is marked as favourite", session_type
+                )
+                continue
             laps = self.user_laptimes_manager.get_laptimes_for_combo(
                 self.current_track, self.current_vehicle_class, session_type
             )
@@ -941,6 +1089,82 @@ class MainWindowTk:
             self._update_status_safe("AI target applied: " + ", ".join(updates))
         return missing_laptimes
     
+    def toggle_favourite(self, session_type: str):
+        """Mark or unmark the currently displayed ratio as a user favourite."""
+        if not self.current_track or not self.current_vehicle_class:
+            messagebox.showwarning(
+                "No Track/Car",
+                "Select a track and car class before marking a favourite ratio."
+            )
+            return
+
+        panel = self.qual_panel if session_type == "qual" else self.race_panel
+        if panel is None:
+            return
+
+        existing = self.db.get_favourite_ratio(
+            self.current_track, self.current_vehicle_class, session_type
+        )
+        if existing is not None:
+            self.db.clear_favourite_ratio(
+                self.current_track, self.current_vehicle_class, session_type
+            )
+            panel.set_favourite(False)
+            label = "Quali-Ratio" if session_type == "qual" else "Race-Ratio"
+            self._update_status_safe(f"{label} favourite removed")
+            return
+
+        ratio = panel.get_current_ratio_value()
+        if ratio is None:
+            messagebox.showwarning(
+                "No Ratio",
+                "There is no current ratio to mark as favourite for this session."
+            )
+            return
+
+        ratio_name = "QualRatio" if session_type == "qual" else "RaceRatio"
+        aiw_path = getattr(self, "current_track_aiw_path", None)
+        if not aiw_path or not aiw_path.exists():
+            aiw_path = self.find_aiw_file(self.current_track)
+        if not aiw_path or not aiw_path.exists():
+            messagebox.showerror(
+                "AIW Not Found",
+                f"Could not find the AIW file for track: {self.current_track}"
+            )
+            return
+
+        if not update_aiw_ratio(aiw_path, ratio_name, ratio, self.backup_dir):
+            messagebox.showerror(
+                "Update Failed",
+                f"Failed to write {ratio_name} to the AIW file."
+            )
+            return
+
+        self.db.save_applied_ratio(
+            self.current_track, self.current_vehicle_class, session_type, ratio
+        )
+        if not self.db.set_favourite_ratio(
+            self.current_track, self.current_vehicle_class, session_type, ratio
+        ):
+            messagebox.showerror(
+                "Favourite Failed",
+                "The ratio was written to the AIW file but could not be saved as a favourite."
+            )
+            return
+        if session_type == "qual":
+            self._update_qual_ratio(ratio)
+            self._update_qual_read_ratio(ratio)
+            self.qual_read_ratio = ratio
+        else:
+            self._update_race_ratio(ratio)
+            self._update_race_read_ratio(ratio)
+            self.race_read_ratio = ratio
+        panel.set_favourite(True)
+        label = "Quali-Ratio" if session_type == "qual" else "Race-Ratio"
+        self._update_status_safe(
+            f"{label} frozen as favourite at {ratio:.6f}"
+        )
+
     def on_manual_edit(self, session_type: str, new_ratio: float, aiw_path: Path = None):
         """
         Handle manual edit of a ratio.
@@ -1025,6 +1249,15 @@ class MainWindowTk:
                     self.current_track, self.current_vehicle_class,
                     session_type, clamped_ratio
                 )
+                if self.db.get_favourite_ratio(
+                        self.current_track, self.current_vehicle_class, session_type
+                ) is not None:
+                    self.db.set_favourite_ratio(
+                        self.current_track, self.current_vehicle_class,
+                        session_type, clamped_ratio
+                    )
+                    panel = self.qual_panel if session_type == "qual" else self.race_panel
+                    panel.set_favourite(True)
             
             if ratio_adjusted:
                 self._update_status_safe(f"{ratio_name} adjusted to {clamped_ratio:.6f} (within limits)")
@@ -1056,6 +1289,13 @@ class MainWindowTk:
                     self.db.save_applied_ratio(
                         self.current_track, self.current_vehicle_class, "qual", old_ratio
                     )
+                    if self.db.get_favourite_ratio(
+                            self.current_track, self.current_vehicle_class, "qual"
+                    ) is not None:
+                        self.db.set_favourite_ratio(
+                            self.current_track, self.current_vehicle_class, "qual", old_ratio
+                        )
+                        self.qual_panel.set_favourite(True)
                 self.last_qual_ratio = old_ratio
                 self.qual_panel.update_ratio(old_ratio)
                 self.qual_panel.update_last_read_ratio(old_ratio)
@@ -1084,6 +1324,13 @@ class MainWindowTk:
                     self.db.save_applied_ratio(
                         self.current_track, self.current_vehicle_class, "race", old_ratio
                     )
+                    if self.db.get_favourite_ratio(
+                            self.current_track, self.current_vehicle_class, "race"
+                    ) is not None:
+                        self.db.set_favourite_ratio(
+                            self.current_track, self.current_vehicle_class, "race", old_ratio
+                        )
+                        self.race_panel.set_favourite(True)
                 self.last_race_ratio = old_ratio
                 self.race_panel.update_ratio(old_ratio)
                 self.race_panel.update_last_read_ratio(old_ratio)
@@ -1251,7 +1498,11 @@ class MainWindowTk:
                     new_qual_ratio_val = self.autopilot_manager.calculate_ratio(
                         track_name, vehicle_class_for_autopilot, "qual", target_time
                     )
-                    if new_qual_ratio_val and (last_qual is None or abs(new_qual_ratio_val - last_qual) > 0.000001):
+                    if (
+                        self.db.get_favourite_ratio(track_name, vehicle_class_for_autopilot, "qual") is None
+                        and new_qual_ratio_val
+                        and (last_qual is None or abs(new_qual_ratio_val - last_qual) > 0.000001)
+                    ):
                         clamped = clamp_ratio(new_qual_ratio_val, self.min_ratio, self.max_ratio)
                         ratio_adjusted = (clamped != new_qual_ratio_val)
                         
@@ -1290,7 +1541,11 @@ class MainWindowTk:
                     new_race_ratio_val = self.autopilot_manager.calculate_ratio(
                         track_name, vehicle_class_for_autopilot, "race", target_time
                     )
-                    if new_race_ratio_val and (last_race is None or abs(new_race_ratio_val - last_race) > 0.000001):
+                    if (
+                        self.db.get_favourite_ratio(track_name, vehicle_class_for_autopilot, "race") is None
+                        and new_race_ratio_val
+                        and (last_race is None or abs(new_race_ratio_val - last_race) > 0.000001)
+                    ):
                         clamped = clamp_ratio(new_race_ratio_val, self.min_ratio, self.max_ratio)
                         ratio_adjusted = (clamped != new_race_ratio_val)
                         
@@ -1310,7 +1565,7 @@ class MainWindowTk:
         
         qual_display = f"{self.last_qual_ratio:.6f}" if self.last_qual_ratio is not None else "N/A"
         race_display = f"{self.last_race_ratio:.6f}" if self.last_race_ratio is not None else "N/A"
-        status = f"Data processed: {track_name} - Qual: {qual_display} / Race: {race_display}"
+        status = f"Data processed: {self._track_display_name(track_name)} - Qual: {qual_display} / Race: {race_display}"
         if target_fallback_messages:
             status += " | AI target bands unavailable; using default behavior (" + "; ".join(
                 target_fallback_messages
@@ -1319,9 +1574,7 @@ class MainWindowTk:
     
     # Helper methods for thread-safe UI updates
     def _update_track(self, track_name):
-        self.current_track = track_name
-        self.track_label.config(text=track_name)
-        self.root.title(f"GTR2 Dynamic AI - {track_name}")
+        self._set_track_label(track_name)
         self._update_data_quality_display()
         self._update_ai_target_button()
 
@@ -1404,6 +1657,7 @@ class MainWindowTk:
         self.autopilot_manager.reload_formulas()
         self.update_formulas_from_autopilot()
         self.update_display()
+        self._update_ai_level_display()
     
     def _update_formula_from_new_data(self, race_data: RaceData, session_type: str) -> bool:
         """Update formula from new race data"""

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Optional, List
 import logging
 
-from core_track_scanner import get_available_tracks
+from core_track_scanner import get_available_tracks, get_tracks_with_data
+from core_track_utils import get_track_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +27,11 @@ class TrackSelectorDialog:
         self.dialog = None
         self.track_listbox = None
         self.search_var = None
+        self.search_entry = None
         self.tracks = []
         self.filtered_tracks = []
+        self.display_names = {}
+        self.tracks_with_data = set()
     
     def show(self) -> Optional[str]:
         """Show the dialog and return the selected track canonical ID"""
@@ -41,6 +45,8 @@ class TrackSelectorDialog:
         
         self.setup_ui()
         self.scan_tracks()
+        if self.search_entry:
+            self.search_entry.focus_set()
         
         # Bind Escape key to close without selection
         self.dialog.bind('<Escape>', lambda e: self.cancel())
@@ -66,10 +72,16 @@ class TrackSelectorDialog:
         
         tk.Label(search_frame, text="Search:", bg='#2b2b2b', fg='white').pack(side=tk.LEFT, padx=(0, 10))
         self.search_var = tk.StringVar()
-        self.search_var.trace('w', lambda *args: self.filter_tracks())
+        self.search_var.trace_add('write', lambda *args: self.filter_tracks())
         search_entry = tk.Entry(search_frame, textvariable=self.search_var, bg='#3c3c3c',
                                  fg='white', font=('Arial', 10), relief=tk.FLAT)
         search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # Some Tk builds/themes do not fire the variable trace reliably for the
+        # first keystroke, so filter explicitly on key/Return as well.
+        search_entry.bind('<KeyRelease>', lambda e: self.filter_tracks())
+        search_entry.bind('<Return>', lambda e: self.filter_tracks())
+        search_entry.bind('<KP_Enter>', lambda e: self.filter_tracks())
+        self.search_entry = search_entry
         
         # Track list with scrollbar
         list_frame = tk.Frame(main_frame, bg='#2b2b2b')
@@ -99,6 +111,10 @@ class TrackSelectorDialog:
             return
         
         self.tracks = get_available_tracks(self.base_path, self.db_path)
+        self.tracks_with_data = get_tracks_with_data(self.db_path)
+        self.display_names = {
+            track: get_track_display_name(track, self.base_path) for track in self.tracks
+        }
         
         if not self.tracks:
             self.status_label.config(text="No tracks found", fg='#f44336')
@@ -109,25 +125,36 @@ class TrackSelectorDialog:
         self.status_label.config(text=f"Found {len(self.tracks)} tracks (click to select)")
     
     def filter_tracks(self):
-        """Filter tracks based on search text"""
+        """Filter tracks based on search text (display name or canonical id)."""
         search_text = self.search_var.get().lower()
         if search_text:
-            self.filtered_tracks = [t for t in self.tracks if search_text in t.lower()]
+            self.filtered_tracks = [
+                t for t in self.tracks
+                if search_text in t.lower() or search_text in self.display_names.get(t, t).lower()
+            ]
         else:
             self.filtered_tracks = self.tracks.copy()
         self.update_listbox()
+        if self.tracks:
+            self.status_label.config(
+                text=f"Showing {len(self.filtered_tracks)} of {len(self.tracks)} tracks"
+            )
     
     def update_listbox(self):
-        """Update the listbox with filtered tracks"""
+        """Update the listbox with filtered tracks."""
         self.track_listbox.delete(0, tk.END)
+        self.track_listbox.config(fg='#4CAF50')
         for track in self.filtered_tracks:
-            self.track_listbox.insert(tk.END, track)
-        
+            index = self.track_listbox.size()
+            label = self.display_names.get(track, track)
+            if self.display_names.get(track) and self.display_names.get(track) != track:
+                label = f"{label}  ({track})"
+            self.track_listbox.insert(tk.END, label)
+            if track not in self.tracks_with_data:
+                self.track_listbox.itemconfig(index, fg='#888888')
         if not self.filtered_tracks:
             self.track_listbox.insert(tk.END, "No tracks found")
             self.track_listbox.config(fg='#888')
-        else:
-            self.track_listbox.config(fg='#4CAF50')
     
     def on_track_selected(self, event):
         """Handle track selection - select on click and close"""

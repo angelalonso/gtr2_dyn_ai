@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QLineEdit, QScrollArea
 )
 from PyQt5.QtCore import Qt, QFileSystemWatcher, QTimer, pyqtSignal
-from PyQt5.QtGui import QScreen
+from PyQt5.QtGui import QScreen, QColor, QBrush
 
 from core_database import CurveDatabase
 from core_config import get_db_path, get_config_with_defaults, create_default_config_if_missing, get_base_path, get_ratio_limits
@@ -25,7 +25,8 @@ from core_autopilot import get_vehicle_class, load_vehicle_classes, AutopilotMan
 from core_math import DEFAULT_A_VALUE, fit_hyperbolic, ratio_from_time, clamp_ratio, get_formula_string, calculate_b_from_point
 from core_aiw_utils import update_aiw_ratio, find_aiw_file_by_track, ensure_aiw_has_ratios
 from core_user_laptimes import UserLapTimesManager
-from core_track_scanner import find_aiw_file_for_track
+from core_track_scanner import find_aiw_file_for_track, get_available_tracks, get_tracks_with_data
+from core_track_utils import get_track_display_name
 from gui_curve_graph import CurveGraphWidget
 from gui_session_panel import SessionPanel
 from gui_common import setup_dark_theme
@@ -46,6 +47,8 @@ class TrackClassSelector(QWidget):
         self.all_tracks = []
         self.all_classes_for_track = {}
         self.class_quality_for_track = {}
+        self.track_display_names = {}
+        self.tracks_with_data = set()
         self.current_track = ""
         self.current_class = ""
         self.base_path = get_base_path()
@@ -101,57 +104,85 @@ class TrackClassSelector(QWidget):
     
     def load_data(self):
         """Load available tracks and classes from database and filesystem"""
-        from core_track_scanner import get_available_tracks
-        
         if not self.db.database_exists():
             self.all_tracks = get_available_tracks(self.base_path, None)
         else:
             self.all_tracks = get_available_tracks(self.base_path, self.db.db_path)
-        
+
+        self.tracks_with_data = get_tracks_with_data(
+            self.db.db_path if self.db.database_exists() else None
+        )
+        self.track_display_names = {
+            track: get_track_display_name(track, self.base_path) for track in self.all_tracks
+        }
+
         class_mapping = load_vehicle_classes()
-        
+        mapping_classes = set(class_mapping.keys())
+
         if self.db.database_exists():
             conn = sqlite3.connect(self.db.db_path)
             cursor = conn.cursor()
-            
+
             for track in self.all_tracks:
                 cursor.execute("""
-                    SELECT DISTINCT vehicle_class FROM data_points 
+                    SELECT DISTINCT vehicle_class FROM data_points
                     WHERE track = ? AND vehicle_class IS NOT NULL
                 """, (track,))
                 all_vehicles = [row[0] for row in cursor.fetchall()]
-                
+
                 try:
                     cursor.execute("""
-                        SELECT DISTINCT vehicle_class FROM formulas 
+                        SELECT DISTINCT vehicle_class FROM formulas
                         WHERE track = ? AND vehicle_class IS NOT NULL
                     """, (track,))
                     formula_vehicles = [row[0] for row in cursor.fetchall()]
                     all_vehicles.extend([v for v in formula_vehicles if v not in all_vehicles])
                 except sqlite3.OperationalError:
                     pass
-                
-                class_set = set(all_vehicles)
+
+                class_set = set(all_vehicles) | mapping_classes
                 self.all_classes_for_track[track] = sorted(class_set)
                 self.class_quality_for_track[track] = {
                     vehicle_class: self.db.get_data_quality(track, vehicle_class)
                     for vehicle_class in class_set
                 }
-            
+
             conn.close()
-        
+        else:
+            for track in self.all_tracks:
+                self.all_classes_for_track[track] = sorted(mapping_classes)
+                self.class_quality_for_track[track] = {
+                    vehicle_class: {"score": 0.0, "total_points": 0, "distinct_ratios": 0}
+                    for vehicle_class in mapping_classes
+                }
+
         if self.all_tracks and not self.current_track:
-            self.current_track = self.all_tracks[0]
-            self.track_label.setText(self.current_track)
+            self.current_track = (sorted(self.tracks_with_data)[0]
+                                  if self.tracks_with_data else self.all_tracks[0])
+            self.track_label.setText(self._display_name(self.current_track))
             self._update_classes_for_track()
-    
+
+    def _display_name(self, track: str) -> str:
+        return self.track_display_names.get(track, track) or track
+
+    def _display_track(self, track: str) -> str:
+        display = self._display_name(track)
+        if display and display != track:
+            return f"{display}  ({track})"
+        return display or track
+
     def _update_classes_for_track(self):
         """Update the available classes for the current track"""
         if self.current_track in self.all_classes_for_track:
             track_classes = self.all_classes_for_track[self.current_track]
             if track_classes:
                 if self.current_class not in track_classes:
-                    self.current_class = track_classes[0]
+                    quality = self.class_quality_for_track.get(self.current_track, {})
+                    with_data = [
+                        cls for cls in track_classes
+                        if int(quality.get(cls, {}).get("total_points", 0)) > 0
+                    ]
+                    self.current_class = (with_data or track_classes)[0]
                 self.class_label.setText(self.current_class)
             else:
                 self.current_class = ""
@@ -166,7 +197,7 @@ class TrackClassSelector(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle("Select Track")
         dialog.setModal(True)
-        dialog.setMinimumWidth(400)
+        dialog.setMinimumWidth(450)
         
         layout = QVBoxLayout(dialog)
         
@@ -179,27 +210,29 @@ class TrackClassSelector(QWidget):
         
         list_widget = QListWidget()
         list_widget.setSelectionMode(QAbstractItemView.SingleSelection)
-        for track in self.all_tracks:
-            list_widget.addItem(track)
-        
-        items = list_widget.findItems(self.current_track, Qt.MatchExactly)
-        if items:
-            list_widget.setCurrentItem(items[0])
-        
         layout.addWidget(list_widget)
-        
-        def filter_tracks():
-            search_text = search_edit.text().lower()
+
+        def populate(filter_text: str = ""):
             list_widget.clear()
+            needle = filter_text.lower()
             for track in self.all_tracks:
-                if search_text in track.lower():
-                    list_widget.addItem(track)
-            if items and search_text in self.current_track.lower():
-                found = list_widget.findItems(self.current_track, Qt.MatchExactly)
-                if found:
-                    list_widget.setCurrentItem(found[0])
-        
-        search_edit.textChanged.connect(filter_tracks)
+                display = self._display_track(track)
+                if needle and needle not in track.lower() and needle not in display.lower():
+                    continue
+                item = QListWidgetItem(display)
+                item.setData(Qt.UserRole, track)
+                item.setForeground(QBrush(QColor(
+                    "#4CAF50" if track in self.tracks_with_data else "#888888"
+                )))
+                list_widget.addItem(item)
+            for i in range(list_widget.count()):
+                item = list_widget.item(i)
+                if item.data(Qt.UserRole) == self.current_track:
+                    list_widget.setCurrentItem(item)
+                    break
+
+        populate()
+        search_edit.textChanged.connect(populate)
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
@@ -207,10 +240,10 @@ class TrackClassSelector(QWidget):
         layout.addWidget(buttons)
         
         if dialog.exec_() == QDialog.Accepted and list_widget.currentItem():
-            selected = list_widget.currentItem().text()
-            if selected != self.current_track:
+            selected = list_widget.currentItem().data(Qt.UserRole)
+            if selected and selected != self.current_track:
                 self.current_track = selected
-                self.track_label.setText(selected)
+                self.track_label.setText(self._display_name(selected))
                 self._update_classes_for_track()
                 self.selection_changed.emit(self.current_track, self.current_class)
     
@@ -228,30 +261,43 @@ class TrackClassSelector(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle("Select Vehicle Class")
         dialog.setModal(True)
-        dialog.setMinimumWidth(400)
+        dialog.setMinimumWidth(450)
         
         layout = QVBoxLayout(dialog)
         
         label = QLabel("Select a vehicle class to display:")
         layout.addWidget(label)
+
+        search_edit = QLineEdit()
+        search_edit.setPlaceholderText("Type to filter classes...")
+        layout.addWidget(search_edit)
         
         list_widget = QListWidget()
         list_widget.setSelectionMode(QAbstractItemView.SingleSelection)
-        for cls in track_classes:
-            quality = self.class_quality_for_track.get(self.current_track, {}).get(cls, {})
-            score = quality.get("score", 0.0)
-            item = QListWidgetItem(f"{cls}  [Data {score:.1f}/10]")
-            item.setData(Qt.UserRole, cls)
-            list_widget.addItem(item)
-
-        items = [
-            list_widget.item(i) for i in range(list_widget.count())
-            if list_widget.item(i).data(Qt.UserRole) == self.current_class
-        ]
-        if items:
-            list_widget.setCurrentItem(items[0])
-        
         layout.addWidget(list_widget)
+
+        def populate(filter_text: str = ""):
+            list_widget.clear()
+            needle = filter_text.lower()
+            for cls in track_classes:
+                if needle and needle not in cls.lower():
+                    continue
+                quality = self.class_quality_for_track.get(self.current_track, {}).get(cls, {})
+                score = quality.get("score", 0.0)
+                item = QListWidgetItem(f"{cls}  [Data {score:.1f}/10]")
+                item.setData(Qt.UserRole, cls)
+                item.setForeground(QBrush(QColor(
+                    "#4CAF50" if score > 0.0 else "#888888"
+                )))
+                list_widget.addItem(item)
+            for i in range(list_widget.count()):
+                item = list_widget.item(i)
+                if item.data(Qt.UserRole) == self.current_class:
+                    list_widget.setCurrentItem(item)
+                    break
+
+        populate()
+        search_edit.textChanged.connect(populate)
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
@@ -368,7 +414,7 @@ class FormulaVisualizer(QMainWindow):
         self.selector.load_data()
         if initial_track in self.selector.all_tracks:
             self.selector.current_track = initial_track
-            self.selector.track_label.setText(initial_track)
+            self.selector.track_label.setText(self.selector._display_name(initial_track))
             self.selector._update_classes_for_track()
             self.current_track = initial_track
             if initial_vehicle_class in self.selector.all_classes_for_track.get(initial_track, []):
@@ -378,6 +424,10 @@ class FormulaVisualizer(QMainWindow):
         QTimer.singleShot(100, self._emit_initial_selection)
 
     def _emit_initial_selection(self):
+        if not self.current_track:
+            self.current_track = self.selector.get_current_track()
+        if not self.current_vehicle_class:
+            self.current_vehicle_class = self.selector.get_current_class()
         if self.current_track and self.current_vehicle_class:
             self.on_selection_changed(self.current_track, self.current_vehicle_class)
 
@@ -625,23 +675,17 @@ class FormulaVisualizer(QMainWindow):
         if hasattr(self, 'qual_panel'):
             self.qual_panel.set_formula_is_default(self.qual_is_default)
             self.qual_panel.update_formula(self.qual_a, self.qual_b)
-            if self.user_qual_time:
-                self.qual_panel.update_user_time(self.user_qual_time)
-            if self.median_qual_time:
-                self.qual_panel.update_median_time(self.median_qual_time)
-            if self.last_qual_ratio:
-                self.qual_panel.update_ratio(self.last_qual_ratio)
+            self.qual_panel.update_user_time(self.user_qual_time)
+            self.qual_panel.update_median_time(self.median_qual_time)
+            self.qual_panel.update_ratio(self.last_qual_ratio)
             self.qual_panel.update_current_ratio(self.last_qual_ratio)
         
         if hasattr(self, 'race_panel'):
             self.race_panel.set_formula_is_default(self.race_is_default)
             self.race_panel.update_formula(self.race_a, self.race_b)
-            if self.user_race_time:
-                self.race_panel.update_user_time(self.user_race_time)
-            if self.median_race_time:
-                self.race_panel.update_median_time(self.median_race_time)
-            if self.last_race_ratio:
-                self.race_panel.update_ratio(self.last_race_ratio)
+            self.race_panel.update_user_time(self.user_race_time)
+            self.race_panel.update_median_time(self.median_race_time)
+            self.race_panel.update_ratio(self.last_race_ratio)
             self.race_panel.update_current_ratio(self.last_race_ratio)
         
         if hasattr(self, 'curve_graph') and self.curve_graph:
@@ -664,7 +708,7 @@ class FormulaVisualizer(QMainWindow):
         
         self.update_formula_lock_status()
         
-        title = f"Dynamic AI - Formula Visualizer - {self.current_track} - {self.current_vehicle_class}"
+        title = f"Dynamic AI - Formula Visualizer - {self.selector._display_name(self.current_track)} - {self.current_vehicle_class}"
         if not self.qual_is_default or not self.race_is_default:
             formulas = []
             if not self.qual_is_default:
@@ -818,6 +862,16 @@ class FormulaVisualizer(QMainWindow):
         if self.curve_graph:
             self.curve_graph.current_track = track
             self.curve_graph.selected_classes = [vehicle_class]
+            self.curve_graph.user_qual_time = None
+            self.curve_graph.user_race_time = None
+            self.curve_graph.user_qual_ratio = None
+            self.curve_graph.user_race_ratio = None
+            self.curve_graph.user_qual_history = []
+            self.curve_graph.user_race_history = []
+            self.curve_graph.median_qual_time = None
+            self.curve_graph.median_race_time = None
+            self.curve_graph.median_qual_ratio = None
+            self.curve_graph.median_race_ratio = None
         
         self.load_current_data()
         self.update_all_display()
@@ -994,6 +1048,13 @@ class FormulaVisualizer(QMainWindow):
         ensure_aiw_has_ratios(aiw_path, backup_dir)
         
         if update_aiw_ratio(aiw_path, ratio_name, new_ratio, backup_dir):
+            if self.db.get_favourite_ratio(
+                    self.current_track, self.current_vehicle_class, session_type
+            ) is not None:
+                self.db.set_favourite_ratio(
+                    self.current_track, self.current_vehicle_class,
+                    session_type, new_ratio
+                )
             if session_type == "qual":
                 self.last_qual_ratio = new_ratio
                 self.qual_panel.update_ratio(new_ratio)

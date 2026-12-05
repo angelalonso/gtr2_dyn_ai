@@ -674,7 +674,7 @@ class SessionPanel(QWidget):
         self.set_calc_button_modified(False)
         
     def update_user_time(self, time_sec: float):
-        self.user_time = time_sec if time_sec > 0 else None
+        self.user_time = time_sec if time_sec is not None and time_sec > 0 else None
         if self.user_time:
             minutes = int(self.user_time) // 60
             seconds = self.user_time % 60

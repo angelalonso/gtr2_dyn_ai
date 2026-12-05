@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import List, Dict, Set, Tuple, Optional
 
-from core_track_utils import normalize_track_from_path
+from core_track_utils import normalize_track_from_path, get_track_display_name
 from core_config import get_base_path
 from core_track_scanner import scan_tracks_from_database
 
@@ -25,7 +25,9 @@ class TrackManagementTab(tk.Frame):
         self.parent = parent
         self.db_path = db_path
         self.tracks = []  # List of track names from database
+        self.track_display_names = {}
         self.selected_track = None
+        self._merge_source_tracks = []
         self.gtr2_base_path = get_base_path()
         
         self.configure(bg='#1e1e1e')
@@ -295,13 +297,23 @@ class TrackManagementTab(tk.Frame):
         """Refresh the track list display"""
         self.track_listbox.delete(0, tk.END)
         self.tracks = self.get_database_tracks()
-        
-        self.merge_target_combo['values'] = self.tracks
+        self.track_display_names = {
+            track: get_track_display_name(track, self.gtr2_base_path)
+            for track in self.tracks
+        }
+
+        display_values = [
+            self.track_display_names.get(track, track) for track in self.tracks
+        ]
+        self.merge_target_combo['values'] = display_values
         
         self.merge_sources_listbox.delete(0, tk.END)
         
         for i, track in enumerate(self.tracks):
-            self.track_listbox.insert(tk.END, track)
+            display = self.track_display_names.get(track, track)
+            if display != track:
+                display = f"{display}  ({track})"
+            self.track_listbox.insert(tk.END, display)
             self.track_listbox.itemconfig(i, fg='#4CAF50')
         
         self.update_merge_sources_listbox()
@@ -314,9 +326,12 @@ class TrackManagementTab(tk.Frame):
     def update_merge_sources_listbox(self):
         """Update the merge sources listbox (exclude selected track)"""
         self.merge_sources_listbox.delete(0, tk.END)
+        self._merge_source_tracks = []
         for track in self.tracks:
             if track != self.selected_track:
-                self.merge_sources_listbox.insert(tk.END, track)
+                self._merge_source_tracks.append(track)
+                display = self.track_display_names.get(track, track)
+                self.merge_sources_listbox.insert(tk.END, display)
     
     def on_track_selected(self, event=None):
         """Handle track selection"""
@@ -326,9 +341,12 @@ class TrackManagementTab(tk.Frame):
         
         self.selected_track = self.tracks[selection[0]]
         stats = self.get_track_stats(self.selected_track)
+        display = self.track_display_names.get(self.selected_track, self.selected_track)
         
-        info = f"Track: {self.selected_track}\n\n"
-        info += f"Data points: {stats['data_points']}\n"
+        info = f"Track: {display}\n"
+        if display != self.selected_track:
+            info += f"ID: {self.selected_track}\n"
+        info += f"\nData points: {stats['data_points']}\n"
         info += f"Race sessions: {stats['race_sessions']}\n"
         info += f"Formulas: {stats['formulas']}\n"
         info += f"User laptimes: {stats['user_laptimes']}"
@@ -415,6 +433,16 @@ class TrackManagementTab(tk.Frame):
                 user_laptimes_updated = cursor.rowcount
             except sqlite3.OperationalError:
                 user_laptimes_updated = 0
+
+            try:
+                cursor.execute("UPDATE applied_ratios SET track = ? WHERE track = ?", (new_name, old_name))
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cursor.execute("UPDATE favourite_ratios SET track = ? WHERE track = ?", (new_name, old_name))
+            except sqlite3.OperationalError:
+                pass
             
             conn.commit()
             
@@ -451,7 +479,10 @@ class TrackManagementTab(tk.Frame):
             race_sessions_updated = cursor.rowcount
             
             try:
-                cursor.execute("UPDATE formulas SET track = ? WHERE track = ?", (target_track, source_track))
+                # Class formulas are keyed by track/class/session. Moving them
+                # can violate the unique key and keeps stale data; delete them
+                # so the next calculation rebuilds from the merged points.
+                cursor.execute("DELETE FROM formulas WHERE track = ?", (source_track,))
                 formulas_updated = cursor.rowcount
             except sqlite3.OperationalError:
                 formulas_updated = 0
@@ -461,9 +492,14 @@ class TrackManagementTab(tk.Frame):
                 user_laptimes_updated = cursor.rowcount
             except sqlite3.OperationalError:
                 user_laptimes_updated = 0
-            
+
             try:
-                cursor.execute("DELETE FROM formulas WHERE track = ? AND track IS NOT NULL", (source_track,))
+                cursor.execute("UPDATE applied_ratios SET track = ? WHERE track = ?", (target_track, source_track))
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cursor.execute("DELETE FROM favourite_ratios WHERE track = ?", (source_track,))
             except sqlite3.OperationalError:
                 pass
             
@@ -488,18 +524,29 @@ class TrackManagementTab(tk.Frame):
     
     def merge_tracks(self):
         """Merge selected tracks into target"""
-        if not self.merge_target_combo.get():
+        target_display = self.merge_target_combo.get()
+        if not target_display:
             messagebox.showwarning("No Target", "Please select a target track.")
             return
+
+        target = None
+        for track in self.tracks:
+            display = self.track_display_names.get(track, track)
+            if display == target_display or f"{display}  ({track})" == target_display:
+                target = track
+                break
+        if not target:
+            messagebox.showwarning("No Target", "Please select a valid target track.")
+            return
         
-        target = self.merge_target_combo.get()
         selection = self.merge_sources_listbox.curselection()
         
         if not selection:
             messagebox.showwarning("No Selection", "Please select tracks to merge.")
             return
         
-        sources = [self.merge_sources_listbox.get(idx) for idx in selection]
+        sources = [self._merge_source_tracks[idx] for idx in selection
+                   if idx < len(self._merge_source_tracks)]
         
         if target in sources:
             messagebox.showerror("Invalid Merge", "Target track cannot be in the merge list.")
@@ -520,7 +567,8 @@ class TrackManagementTab(tk.Frame):
             self.merge_tracks_impl(source, target)
         
         self.refresh_track_list()
-        self.merge_target_combo.set(target)
+        target_display = self.track_display_names.get(target, target)
+        self.merge_target_combo.set(target_display)
     
     def delete_selected_track(self):
         """Completely delete the selected track and all its associated data from the database"""
@@ -561,6 +609,12 @@ class TrackManagementTab(tk.Frame):
         try:
             cursor.execute("DELETE FROM data_points WHERE track = ?", (self.selected_track,))
             data_deleted = cursor.rowcount
+
+            cursor.execute(
+                "DELETE FROM ai_results WHERE race_id IN "
+                "(SELECT race_id FROM race_sessions WHERE track_name = ?)",
+                (self.selected_track,),
+            )
             
             cursor.execute("DELETE FROM race_sessions WHERE track_name = ?", (self.selected_track,))
             sessions_deleted = cursor.rowcount
@@ -576,6 +630,16 @@ class TrackManagementTab(tk.Frame):
                 laptimes_deleted = cursor.rowcount
             except sqlite3.OperationalError:
                 laptimes_deleted = 0
+
+            try:
+                cursor.execute("DELETE FROM applied_ratios WHERE track = ?", (self.selected_track,))
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cursor.execute("DELETE FROM favourite_ratios WHERE track = ?", (self.selected_track,))
+            except sqlite3.OperationalError:
+                pass
             
             conn.commit()
             

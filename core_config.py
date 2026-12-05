@@ -7,6 +7,7 @@ Handles loading, saving, and validating the configuration from cfg.yml
 import yaml
 from pathlib import Path
 import os
+import re
 import logging
 from typing import Optional, Dict, Any
 
@@ -111,6 +112,56 @@ def update_base_path(new_path: Path, config_file: str = "cfg.yml") -> bool:
     config['base_path'] = str(new_path)
     logger.info(f"[CONFIG] Updating base_path to: {new_path}")
     return save_config(config, config_file)
+
+
+def find_plr_file(config_file: str = "cfg.yml") -> Optional[Path]:
+    """Locate the active GTR2 PLR file in UserData."""
+    base_path = get_base_path(config_file)
+    if not base_path:
+        return None
+
+    userdata_dir = base_path / "UserData"
+    if not userdata_dir.exists():
+        return None
+
+    for ext in ("*.PLR", "*.plr"):
+        plr_files = list(userdata_dir.glob(ext))
+        if plr_files:
+            return plr_files[0]
+
+    for item in userdata_dir.iterdir():
+        if item.is_dir():
+            for ext in ("*.PLR", "*.plr"):
+                plr_files = list(item.glob(ext))
+                if plr_files:
+                    return plr_files[0]
+    return None
+
+
+def get_plr_ai_level(config_file: str = "cfg.yml") -> Optional[float]:
+    """Return GTR2's PLR ``AI Driver Strength`` value, if available.
+
+    This is the AI difficulty level the game itself uses. It is independent
+    from the AIW QualRatio/RaceRatio values written by this tool.
+    """
+    plr_path = find_plr_file(config_file)
+    if not plr_path or not plr_path.exists():
+        logger.debug("PLR file not found; AI level unavailable")
+        return None
+
+    try:
+        raw = plr_path.read_bytes().replace(b"\x00", b"")
+        content = raw.decode("utf-8", errors="ignore")
+        match = re.search(
+            r'^\s*AI\s+Driver\s+Strength\s*=\s*"?([0-9.]+)',
+            content,
+            re.IGNORECASE | re.MULTILINE,
+        )
+        if match:
+            return float(match.group(1))
+    except Exception as exc:
+        logger.warning("Could not read PLR AI level from %s: %s", plr_path, exc)
+    return None
 
 
 def get_results_file_path(config_file: str = "cfg.yml") -> Optional[Path]:

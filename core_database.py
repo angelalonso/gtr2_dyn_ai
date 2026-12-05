@@ -134,6 +134,18 @@ class CurveDatabase:
                 applied_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS favourite_ratios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track TEXT NOT NULL,
+                vehicle_class TEXT NOT NULL,
+                session_type TEXT NOT NULL,
+                ratio REAL NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(track, vehicle_class, session_type)
+            )
+        """)
         
         cursor.execute("PRAGMA table_info(formulas)")
         columns = [col[1] for col in cursor.fetchall()]
@@ -163,6 +175,7 @@ class CurveDatabase:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_formulas_track_class ON formulas(track, vehicle_class)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_data_points_track_class ON data_points(track, vehicle_class)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_applied_ratios_combo ON applied_ratios(track, vehicle_class, session_type, applied_at)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_favourite_ratios_combo ON favourite_ratios(track, vehicle_class, session_type)")
         
         conn.commit()
         conn.close()
@@ -201,6 +214,73 @@ class CurveDatabase:
         ratios = {session_type: ratio for session_type, ratio in cursor.fetchall()}
         conn.close()
         return ratios
+
+    def set_favourite_ratio(self, track: str, vehicle_class: str,
+                            session_type: str, ratio: float) -> bool:
+        """Persist a user-confirmed favourite ratio for a combo/session."""
+        try:
+            conn = connect_database(self.db_path)
+            conn.execute("""
+                INSERT OR REPLACE INTO favourite_ratios
+                    (track, vehicle_class, session_type, ratio)
+                VALUES (?, ?, ?, ?)
+            """, (track, vehicle_class, session_type, float(ratio)))
+            conn.commit()
+            conn.close()
+            return True
+        except (sqlite3.Error, TypeError, ValueError) as exc:
+            logger.error("Error saving favourite ratio: %s", exc)
+            return False
+
+    def get_favourite_ratio(self, track: str, vehicle_class: str,
+                            session_type: str) -> Optional[float]:
+        """Return the favourite ratio for one combo/session, if any."""
+        conn = connect_database(self.db_path)
+        row = conn.execute("""
+            SELECT ratio FROM favourite_ratios
+            WHERE track = ? AND vehicle_class = ? AND session_type = ?
+            LIMIT 1
+        """, (track, vehicle_class, session_type)).fetchone()
+        conn.close()
+        return float(row[0]) if row else None
+
+    def get_favourite_ratios(self, track: str, vehicle_class: str) -> Dict[str, float]:
+        """Return all favourite ratios for a track/class keyed by session."""
+        conn = connect_database(self.db_path)
+        rows = conn.execute("""
+            SELECT session_type, ratio FROM favourite_ratios
+            WHERE track = ? AND vehicle_class = ?
+        """, (track, vehicle_class)).fetchall()
+        conn.close()
+        return {session_type: float(ratio) for session_type, ratio in rows}
+
+    def clear_favourite_ratio(self, track: str, vehicle_class: str,
+                              session_type: str) -> bool:
+        """Remove the favourite flag for one combo/session."""
+        try:
+            conn = connect_database(self.db_path)
+            conn.execute("""
+                DELETE FROM favourite_ratios
+                WHERE track = ? AND vehicle_class = ? AND session_type = ?
+            """, (track, vehicle_class, session_type))
+            conn.commit()
+            conn.close()
+            return True
+        except sqlite3.Error as exc:
+            logger.error("Error clearing favourite ratio: %s", exc)
+            return False
+
+    def delete_favourite_track(self, track: str) -> bool:
+        """Remove all favourite ratios for a track."""
+        try:
+            conn = connect_database(self.db_path)
+            conn.execute("DELETE FROM favourite_ratios WHERE track = ?", (track,))
+            conn.commit()
+            conn.close()
+            return True
+        except sqlite3.Error as exc:
+            logger.error("Error deleting track favourites: %s", exc)
+            return False
     
     def database_exists(self) -> bool:
         """Check if database file exists"""

@@ -27,6 +27,7 @@ class RatioPanel(tk.Frame):
         self.current_ratio = None
         self.last_read_ratio = None
         self.previous_ratio = None
+        self.is_favourite = False
         self.min_ratio = min_ratio
         self.max_ratio = max_ratio
         self.main_window = main_window
@@ -75,6 +76,12 @@ class RatioPanel(tk.Frame):
                                    font=('Arial', 10, 'bold'), relief=tk.FLAT, padx=12, pady=4,
                                    command=self.on_edit, state=tk.DISABLED)
         self.edit_btn.pack(side=tk.LEFT, padx=5)
+
+        self.favourite_btn = tk.Button(
+            button_frame, text="☆ Favourite", bg='#3c3c3c', fg='#FFD700',
+            font=('Arial', 10, 'bold'), relief=tk.FLAT, padx=10, pady=4,
+            command=self.on_favourite)
+        self.favourite_btn.pack(side=tk.LEFT, padx=5)
         
         # Ratio display
         ratio_label = tk.Label(main_frame, text="Current Ratio:", bg='#2b2b2b', fg='#888',
@@ -383,6 +390,23 @@ class RatioPanel(tk.Frame):
         spinbox.bind('<Return>', lambda e: apply())
         dialog.bind('<Return>', lambda e: apply())
     
+    def on_favourite(self):
+        """Ask the main window to toggle this session's favourite ratio."""
+        if self.main_window and hasattr(self.main_window, 'toggle_favourite'):
+            session = "qual" if self.title == "Quali-Ratio" else "race"
+            self.main_window.toggle_favourite(session)
+        else:
+            logger.error(f"[RatioPanel.{self.title}] main_window.toggle_favourite not available")
+            messagebox.showerror("Error", "Cannot change favourite: main window reference is missing.")
+
+    def set_favourite(self, is_favourite: bool):
+        """Update the star button and optional title styling."""
+        self.is_favourite = bool(is_favourite)
+        if self.is_favourite:
+            self.favourite_btn.config(text="★ Favourite", bg='#B8860B', fg='white')
+        else:
+            self.favourite_btn.config(text="☆ Favourite", bg='#3c3c3c', fg='#FFD700')
+
     def on_revert(self):
         logger.debug(f"[RatioPanel.{self.title}] on_revert called, previous_ratio={self.previous_ratio}")
         

@@ -236,20 +236,34 @@ class MainWindowTk:
         top_frame = tk.Frame(main_frame, bg='#1e1e1e')
         top_frame.pack(fill=tk.X, pady=(0, 20))
         
-        # Header with track and car class info
+        # Header with logo, AI level, track, and car class info
         header_frame = tk.Frame(top_frame, bg='#1e1e1e')
         header_frame.pack(fill=tk.X)
         
-        title_label1 = tk.Label(header_frame, text="GTR", fg='#888', bg='#1e1e1e',
+        branding_frame = tk.Frame(header_frame, bg='#1e1e1e')
+        branding_frame.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 15))
+
+        logo_frame = tk.Frame(branding_frame, bg='#1e1e1e')
+        logo_frame.pack()
+
+        title_label1 = tk.Label(logo_frame, text="GTR", fg='#888', bg='#1e1e1e',
                                 font=('Arial', 40, 'bold'))
         title_label1.pack(side=tk.LEFT)
-        title_label2 = tk.Label(header_frame, text="2", fg='#d20a0a', bg='#1e1e1e',
+        title_label2 = tk.Label(logo_frame, text="2", fg='#d20a0a', bg='#1e1e1e',
                                 font=('Arial', 26, 'bold'))
         title_label2.pack(side=tk.LEFT, pady=(8, 20))
-        
+
+        self.ai_level_label = tk.Label(
+            branding_frame, text="AI: --", bg='#1e1e1e', fg='#4CAF50',
+            font=('Arial', 26, 'bold'))
+        self.ai_level_label.pack(pady=(0, 2))
+
+        info_frame = tk.Frame(header_frame, bg='#1e1e1e')
+        info_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
         # Track container
-        track_container = tk.Frame(header_frame, bg='#2b2b2b', relief=tk.FLAT, bd=0)
-        track_container.pack(side=tk.TOP, fill=tk.BOTH, padx=5, pady=5)
+        track_container = tk.Frame(info_frame, bg='#2b2b2b', relief=tk.FLAT, bd=0)
+        track_container.pack(fill=tk.X, padx=5, pady=5)
         
         tk.Label(track_container, text="Track:", bg='#2b2b2b', fg='#888',
                  font=('Arial', 11)).pack(side=tk.LEFT, padx=(10, 5), pady=5)
@@ -264,14 +278,9 @@ class MainWindowTk:
                                       command=self.manual_track_selection)
         select_track_btn.pack(side=tk.LEFT, padx=(10, 0), pady=5)
 
-        self.ai_level_label = tk.Label(
-            track_container, text="AI Level (PLR): --", bg='#2b2b2b', fg='#4CAF50',
-            font=('Arial', 10, 'bold'))
-        self.ai_level_label.pack(side=tk.LEFT, padx=(20, 5), pady=5)
-        
         # Car class container
-        class_container = tk.Frame(header_frame, bg='#2b2b2b', relief=tk.FLAT, bd=0)
-        class_container.pack(side=tk.BOTTOM, fill=tk.BOTH, padx=5, pady=5)
+        class_container = tk.Frame(info_frame, bg='#2b2b2b', relief=tk.FLAT, bd=0)
+        class_container.pack(fill=tk.X, padx=5, pady=5)
         
         tk.Label(class_container, text="Car Class:", bg='#2b2b2b', fg='#888',
                  font=('Arial', 11)).pack(side=tk.LEFT, padx=(10, 5), pady=5)
@@ -409,9 +418,9 @@ class MainWindowTk:
             return
         level = get_plr_ai_level(self.config_file)
         if level is None:
-            self.ai_level_label.config(text="AI Level (PLR): --", fg='#888')
+            self.ai_level_label.config(text="AI: --", fg='#888')
         else:
-            self.ai_level_label.config(text=f"AI Level (PLR): {level:g}", fg='#4CAF50')
+            self.ai_level_label.config(text=f"AI: {level:g}", fg='#4CAF50')
 
     def _reset_combo_values(self):
         """Clear displayed data before loading a different combo."""

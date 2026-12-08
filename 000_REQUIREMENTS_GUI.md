@@ -72,8 +72,8 @@ Conventions used below:
 
 - **GUI-030** The main window MUST show:
   - a `GTR` / `2` logo header;
-  - a Track row: `Track:` label, selected track label, `Select Track` button,
-    and `AI Level (PLR): <value>` label;
+  - a GTR2 logo block with a large `AI: <value>` label beneath it;
+  - a Track row: `Track:` label, selected track label, and `Select Track` button;
   - a Car Class row: `Car Class:` label, selected class label, `Data: ...` label,
     `Select Car Class` button;
   - two side-by-side ratio panels: **Quali-Ratio** (left) and **Race-Ratio** (right);
@@ -88,9 +88,10 @@ Conventions used below:
 - **GUI-032** The `Data:` label MUST show `-` when no track+class is selected. Otherwise
   it MUST show `Data: <score>/10 (<points> pts, <ratios> ratios)` using the data-quality
   score defined in the logic requirements.
-- **GUI-030A** The `AI Level (PLR):` label MUST show the GTR2 PLR `AI Driver Strength`
-  value (for example `120`) and MUST show `--` when the PLR value cannot be read. This is
-  additional information and does not replace the Quali-Ratio/Race-Ratio displays.
+- **GUI-030A** The large `AI: <value>` label beneath the GTR2 logo MUST show the GTR2
+  PLR `AI Driver Strength` value (for example `120`) and MUST show `--` when the PLR value
+  cannot be read. This is additional information and does not replace the
+  Quali-Ratio/Race-Ratio displays.
 - **GUI-033** Each ratio panel is scrollable and MUST contain, in order:
   - title (`Quali-Ratio` or `Race-Ratio`);
   - `Revert` button (initially disabled);

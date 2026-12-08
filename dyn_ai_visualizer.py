@@ -20,7 +20,10 @@ from PyQt5.QtCore import Qt, QFileSystemWatcher, QTimer, pyqtSignal
 from PyQt5.QtGui import QScreen, QColor, QBrush
 
 from core_database import CurveDatabase
-from core_config import get_db_path, get_config_with_defaults, create_default_config_if_missing, get_base_path, get_ratio_limits
+from core_config import (
+    get_db_path, get_config_with_defaults, create_default_config_if_missing,
+    get_base_path, get_ratio_limits, get_plr_ai_level
+)
 from core_autopilot import get_vehicle_class, load_vehicle_classes, AutopilotManager
 from core_math import DEFAULT_A_VALUE, fit_hyperbolic, ratio_from_time, clamp_ratio, get_formula_string, calculate_b_from_point
 from core_aiw_utils import update_aiw_ratio, find_aiw_file_by_track, ensure_aiw_has_ratios
@@ -349,6 +352,7 @@ class FormulaVisualizer(QMainWindow):
         
         self.current_track = ""
         self.current_vehicle_class = ""
+        self.current_ai_level = get_plr_ai_level(config_file)
         
         self.qual_a = DEFAULT_A_VALUE
         self.qual_b = 70.0
@@ -779,9 +783,16 @@ class FormulaVisualizer(QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
 
+        current_level = "--" if self.current_ai_level is None else f"{self.current_ai_level:g}"
+        self.ai_level_label = QLabel(f"Current player AI level: {current_level}")
+        self.ai_level_label.setStyleSheet("color: #4CAF50; font-weight: bold;")
+
+        selector_layout = QHBoxLayout()
         self.selector = TrackClassSelector(self.db, self)
         self.selector.selection_changed.connect(self.on_selection_changed)
-        layout.addWidget(self.selector)
+        selector_layout.addWidget(self.selector)
+        selector_layout.addWidget(self.ai_level_label)
+        layout.addLayout(selector_layout)
 
         self.curve_graph = CurveGraphWidget(self.db, self)
         self.curve_graph.point_selected.connect(self.on_point_selected)
@@ -1102,11 +1113,26 @@ class FormulaVisualizer(QMainWindow):
         cursor = conn.cursor()
         
         session_filter = "qual" if session_type == "qual" else "race"
-        cursor.execute("""
-            SELECT ratio, lap_time FROM data_points 
+        query = """
+            SELECT ratio, lap_time FROM data_points
             WHERE track = ? AND vehicle_class = ? AND session_type = ?
-            ORDER BY ratio
-        """, (self.current_track, self.current_vehicle_class, session_filter))
+        """
+        params = [self.current_track, self.current_vehicle_class, session_filter]
+        selected_levels = self.curve_graph.ai_level_filter
+        if selected_levels:
+            level_clauses = []
+            if "unknown" in selected_levels:
+                level_clauses.append("ai_level IS NULL")
+            numeric_levels = [
+                level for level in selected_levels if level != "unknown"
+            ]
+            if numeric_levels:
+                placeholders = ",".join("?" * len(numeric_levels))
+                level_clauses.append(f"ai_level IN ({placeholders})")
+                params.extend(numeric_levels)
+            query += " AND (" + " OR ".join(level_clauses) + ")"
+        query += " ORDER BY ratio"
+        cursor.execute(query, params)
         
         rows = cursor.fetchall()
         conn.close()

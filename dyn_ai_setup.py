@@ -116,7 +116,7 @@ class SetupManager(tk.Tk):
     def create_import_tab(self) -> tk.Frame:
         """Create the Race Data Import tab (from Data Manager)"""
         from gui_datamgmt_import import ImportTab
-        return ImportTab(self, self.db_path)
+        return ImportTab(self, self.db_path, self.config_file)
     
     def create_config_tab(self) -> tk.Frame:
         """Create the configuration tab"""

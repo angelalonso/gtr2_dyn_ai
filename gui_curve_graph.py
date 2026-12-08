@@ -10,12 +10,138 @@ import pyqtgraph as pg
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QMessageBox, QListWidget, QListWidgetItem, QAbstractItemView,
-    QDialog, QDialogButtonBox, QMenu, QAction, QApplication
+    QDialog, QDialogButtonBox, QMenu, QAction, QApplication, QComboBox
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QPoint
+from PyQt5.QtCore import Qt, QEvent, pyqtSignal, QPoint
+from PyQt5.QtGui import QStandardItemModel, QStandardItem
 
 from core_math import DEFAULT_A_VALUE, time_from_ratio, ratio_from_time, get_formula_string
 from core_autopilot import get_vehicle_class, load_vehicle_classes
+
+
+class MultiSelectComboBox(QComboBox):
+    """Checkable combo box that keeps its popup open while selecting items."""
+
+    selection_changed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setModel(QStandardItemModel(self))
+        self.setEditable(True)
+        self.lineEdit().setReadOnly(True)
+        self.setStyleSheet("""
+            QComboBox {
+                background-color: #3c3c3c;
+                color: white;
+                border: 1px solid #4CAF50;
+                border-radius: 4px;
+                padding: 4px 8px;
+                min-height: 22px;
+            }
+            QComboBox:hover {
+                border-color: #81C784;
+            }
+            QComboBox QLineEdit {
+                background-color: transparent;
+                color: white;
+                border: none;
+                padding: 0;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #2b2b2b;
+                color: white;
+                border: 1px solid #4CAF50;
+                selection-background-color: #4CAF50;
+                selection-color: white;
+                outline: none;
+            }
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #3c3c3c;
+                color: white;
+            }
+        """)
+        self.view().viewport().installEventFilter(self)
+        self.setMinimumWidth(95)
+
+    def eventFilter(self, watched, event):
+        if watched is self.view().viewport() and event.type() == QEvent.MouseButtonRelease:
+            index = self.view().indexAt(event.pos())
+            if index.isValid():
+                self._toggle_index(index.row())
+                return True
+        return super().eventFilter(watched, event)
+
+    def set_options(self, options, selected_values=None):
+        selected_values = set(selected_values or [])
+        model = self.model()
+        model.clear()
+
+        all_item = QStandardItem("All")
+        all_item.setData(None, Qt.UserRole)
+        all_item.setCheckable(True)
+        all_item.setCheckState(
+            Qt.Checked if not selected_values else Qt.Unchecked
+        )
+        model.appendRow(all_item)
+
+        for label, value in options:
+            item = QStandardItem(label)
+            item.setData(value, Qt.UserRole)
+            item.setCheckable(True)
+            item.setCheckState(
+                Qt.Checked if value in selected_values else Qt.Unchecked
+            )
+            model.appendRow(item)
+
+        self._update_display()
+
+    def selected_values(self):
+        all_item = self.model().item(0)
+        if all_item is None or all_item.checkState() == Qt.Checked:
+            return []
+        return [
+            self.model().item(row).data(Qt.UserRole)
+            for row in range(1, self.model().rowCount())
+            if self.model().item(row).checkState() == Qt.Checked
+        ]
+
+    def _toggle_index(self, row):
+        item = self.model().item(row)
+        if item is None:
+            return
+
+        if row == 0:
+            new_state = (
+                Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked
+            )
+            item.setCheckState(new_state)
+            for child_row in range(1, self.model().rowCount()):
+                self.model().item(child_row).setCheckState(new_state)
+        else:
+            item.setCheckState(
+                Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked
+            )
+            all_item = self.model().item(0)
+            all_item.setCheckState(
+                Qt.Checked
+                if all(
+                    self.model().item(child_row).checkState() == Qt.Unchecked
+                    for child_row in range(1, self.model().rowCount())
+                )
+                else Qt.Unchecked
+            )
+
+        self._update_display()
+        self.selection_changed.emit()
+
+    def _update_display(self):
+        selected = self.selected_values()
+        if not selected:
+            self.setCurrentText("All")
+        elif len(selected) == 1:
+            self.setCurrentText(str(selected[0]))
+        else:
+            self.setCurrentText(f"{len(selected)} levels")
 
 
 class CurveGraphWidget(QWidget):
@@ -48,6 +174,8 @@ class CurveGraphWidget(QWidget):
         self.current_vehicle = ""
         self.current_vehicle_class = ""
         self.selected_classes = []
+        self.ai_level_filter = None
+        self.ai_level_combo = None
         
         self.user_qual_time = None
         self.user_race_time = None
@@ -445,6 +573,11 @@ class CurveGraphWidget(QWidget):
         self.clear_selection_btn = QPushButton("Clear Selection")
         self.clear_selection_btn.clicked.connect(self.clear_selection)
         toolbar_layout.addWidget(self.clear_selection_btn)
+
+        toolbar_layout.addWidget(QLabel("AI level:"))
+        self.ai_level_combo = MultiSelectComboBox()
+        self.ai_level_combo.selection_changed.connect(self._ai_level_filter_changed)
+        toolbar_layout.addWidget(self.ai_level_combo)
         
         self.delete_selected_btn = QPushButton("Delete Selected")
         self.delete_selected_btn.setStyleSheet("background-color: #f44336;")
@@ -479,6 +612,23 @@ class CurveGraphWidget(QWidget):
         info_layout.addWidget(self.formula_label)
         info_layout.addStretch()
         layout.addLayout(info_layout)
+
+    def _ai_level_filter_changed(self):
+        self.ai_level_filter = self.ai_level_combo.selected_values()
+        self.update_graph()
+
+    def _refresh_ai_level_options(self, cursor):
+        levels = cursor.execute("""
+            SELECT DISTINCT ai_level FROM data_points
+            WHERE ai_level IS NOT NULL ORDER BY ai_level
+        """).fetchall()
+        current = self.ai_level_filter
+        options = [(f"{float(level):g}", float(level)) for (level,) in levels]
+        if cursor.execute("SELECT 1 FROM data_points WHERE ai_level IS NULL LIMIT 1").fetchone():
+            options.append(("Unknown", "unknown"))
+        self.ai_level_combo.blockSignals(True)
+        self.ai_level_combo.set_options(options, current)
+        self.ai_level_combo.blockSignals(False)
     
     def toggle_selection_mode_btn(self, checked):
         self.selection_mode = checked
@@ -560,6 +710,7 @@ class CurveGraphWidget(QWidget):
             vehicle_class = get_vehicle_class(vehicle, self.class_mapping)
             class_set.add(vehicle_class)
         self.all_classes = sorted(class_set)
+        self._refresh_ai_level_options(cursor)
         if not self.current_track and self.all_tracks:
             self.current_track = self.all_tracks[0]
         if not self.selected_classes and self.all_classes:
@@ -591,7 +742,20 @@ class CurveGraphWidget(QWidget):
             FROM data_points 
             WHERE track = ? AND vehicle_class IN ({placeholders})
         """
-        cursor.execute(query, [self.current_track] + vehicle_classes)
+        params = [self.current_track] + vehicle_classes
+        if self.ai_level_filter:
+            level_clauses = []
+            if "unknown" in self.ai_level_filter:
+                level_clauses.append("ai_level IS NULL")
+            numeric_levels = [
+                level for level in self.ai_level_filter if level != "unknown"
+            ]
+            if numeric_levels:
+                placeholders = ",".join("?" * len(numeric_levels))
+                level_clauses.append(f"ai_level IN ({placeholders})")
+                params.extend(numeric_levels)
+            query += " AND (" + " OR ".join(level_clauses) + ")"
+        cursor.execute(query, params)
         rows = cursor.fetchall()
         conn.close()
         result = {'quali': [], 'race': [], 'unknown': []}
@@ -997,6 +1161,13 @@ class CurveGraphWidget(QWidget):
         
         if closest_point:
             point_id, ratio, lap_time, session_type = closest_point
+            conn = sqlite3.connect(self.db.db_path)
+            level_row = conn.execute(
+                "SELECT ai_level FROM data_points WHERE id = ?", (point_id,)
+            ).fetchone()
+            conn.close()
+            ai_level = level_row[0] if level_row else None
+            level_text = f"{float(ai_level):g}" if ai_level is not None else "Unknown"
             
             modifiers = QApplication.keyboardModifiers()
             
@@ -1019,14 +1190,15 @@ class CurveGraphWidget(QWidget):
             
             count = len(self.selected_point_ids)
             parent = self.parent()
+            self.point_selected.emit(self.current_track, session_type, ratio, lap_time)
             if count > 1 and hasattr(parent, 'info_text'):
                 parent.info_text.setText(f"{count} points selected. Right-click for delete options.")
             elif hasattr(parent, 'info_text'):
                 parent.info_text.setText(
                     f"Point ID: {point_id} | Session: {session_type}{invalid_text} | "
-                    f"Ratio: {ratio:.6f} | Lap Time: {minutes}:{seconds:06.3f}"
+                    f"AI level: {level_text} | Ratio: {ratio:.6f} | "
+                    f"Lap Time: {minutes}:{seconds:06.3f}"
                 )
-            self.point_selected.emit(self.current_track, session_type, ratio, lap_time)
     
     def set_formulas(self, qual_a: float, qual_b: float, race_a: float, race_b: float):
         self.qual_a = qual_a

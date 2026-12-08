@@ -33,6 +33,7 @@ class RaceData:
     aiw_error: Optional[str] = None
     qual_ratio: Optional[float] = None
     race_ratio: Optional[float] = None
+    ai_level: Optional[float] = None
     user_name: Optional[str] = None
     user_vehicle: Optional[str] = None
     user_best_lap: Optional[str] = None
@@ -91,6 +92,7 @@ class RaceData:
             'aiw_file': self.aiw_file,
             'qual_ratio': self.qual_ratio,
             'race_ratio': self.race_ratio,
+            'ai_level': self.ai_level,
             'user_name': self.user_name,
             'user_vehicle': self.user_vehicle,
             'user_best_lap': self.user_best_lap,

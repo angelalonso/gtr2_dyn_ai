@@ -12,6 +12,7 @@ from core_config import (
     get_config_with_defaults,
     get_db_path,
     get_nr_last_user_laptimes,
+    get_plr_ai_level,
     get_ratio_limits,
 )
 from core_data_extraction import DataExtractor
@@ -56,6 +57,7 @@ def process_files(config_file: str, files: Iterable[Path], apply_ratios: bool) -
         "min_ai_laps": config.get("ai_target_min_laps", 8),
         "min_ai_races": config.get("ai_target_min_races", 2),
     }
+    ai_level = get_plr_ai_level(config_file)
 
     for path in files:
         data = extractor.parse_race_results(path)
@@ -66,6 +68,7 @@ def process_files(config_file: str, files: Iterable[Path], apply_ratios: bool) -
         if errors:
             print(f"SKIP {path}: {', '.join(errors)}")
             continue
+        data.ai_level = ai_level
 
         race_id = db.save_race_session(data.to_dict())
         if not race_id:
@@ -74,7 +77,8 @@ def process_files(config_file: str, files: Iterable[Path], apply_ratios: bool) -
 
         points = []
         for track, vehicle, ratio, lap_time, session_type in data.to_data_points_with_vehicles():
-            points.append((track, get_vehicle_class(vehicle, class_mapping), ratio, lap_time, session_type, vehicle))
+            points.append((track, get_vehicle_class(vehicle, class_mapping), ratio, lap_time,
+                           session_type, vehicle, ai_level))
         db.add_data_points_batch(points)
 
         if autopilot:

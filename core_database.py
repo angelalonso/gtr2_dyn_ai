@@ -157,6 +157,8 @@ class CurveDatabase:
         data_point_columns = [col[1] for col in cursor.execute("PRAGMA table_info(data_points)")]
         if 'vehicle_name' not in data_point_columns:
             cursor.execute("ALTER TABLE data_points ADD COLUMN vehicle_name TEXT")
+        if 'ai_level' not in data_point_columns:
+            cursor.execute("ALTER TABLE data_points ADD COLUMN ai_level REAL")
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_race_fingerprint "
             "ON race_sessions(source_fingerprint)"
@@ -508,6 +510,7 @@ class CurveDatabase:
         lap_time: float, 
         session_type: str,
         vehicle_name: Optional[str] = None,
+        ai_level: Optional[float] = None,
     ) -> bool:
         """Add a new data point to the database"""
         try:
@@ -516,9 +519,10 @@ class CurveDatabase:
             with get_database_lock(self.db_path):
                 cursor.execute("""
                     INSERT INTO data_points
-                        (track, vehicle_class, vehicle_name, ratio, lap_time, session_type)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (track, vehicle_class, vehicle_name, float(ratio), float(lap_time), session_type))
+                        (track, vehicle_class, vehicle_name, ratio, lap_time, session_type, ai_level)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (track, vehicle_class, vehicle_name, float(ratio), float(lap_time),
+                      session_type, ai_level))
                 conn.commit()
             conn.close()
             return True
@@ -540,11 +544,12 @@ class CurveDatabase:
                 try:
                     track, vehicle_class, ratio, lap_time, session_type = point[:5]
                     vehicle_name = point[5] if len(point) > 5 else None
+                    ai_level = point[6] if len(point) > 6 else None
                     cursor.execute("""
                         INSERT INTO data_points
-                            (track, vehicle_class, vehicle_name, ratio, lap_time, session_type)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (track, vehicle_class, vehicle_name, ratio, lap_time, session_type))
+                            (track, vehicle_class, vehicle_name, ratio, lap_time, session_type, ai_level)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, (track, vehicle_class, vehicle_name, ratio, lap_time, session_type, ai_level))
                     added += 1
                 except Exception as e:
                     logger.error("Error adding point: %s", e)

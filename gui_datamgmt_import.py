@@ -10,15 +10,17 @@ import csv
 import sqlite3
 from pathlib import Path
 from typing import List, Dict, Tuple
+from core_config import get_plr_ai_level
 
 
 class ImportTab(tk.Frame):
     """Race Data Import tab"""
     
-    def __init__(self, parent, db_path: str):
+    def __init__(self, parent, db_path: str, config_file: str = "cfg.yml"):
         super().__init__(parent)
         self.parent = parent
         self.db_path = db_path
+        self.config_file = config_file
         self.data_file_path = None
         
         self.configure(bg='#1e1e1e')
@@ -226,6 +228,7 @@ class ImportTab(tk.Frame):
             delimiter = ';' if ';' in sample else ','
             reader = csv.DictReader(f, delimiter=delimiter)
             rows = list(reader)
+            ai_level = get_plr_ai_level(self.config_file)
             
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
@@ -256,20 +259,21 @@ class ImportTab(tk.Frame):
                                 cursor.execute("""
                                     SELECT COUNT(*) FROM data_points 
                                     WHERE track = ? AND vehicle_class = ? AND ratio = ? AND lap_time = ? AND session_type = 'qual'
-                                """, (track, vehicle, qual_ratio, midpoint))
+                                    AND ((? IS NULL AND ai_level IS NULL) OR ai_level = ?)
+                                """, (track, vehicle, qual_ratio, midpoint, ai_level, ai_level))
                                 if cursor.fetchone()[0] > 0:
                                     qual_skipped += 1
                                 else:
                                     cursor.execute("""
-                                        INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type)
-                                        VALUES (?, ?, ?, ?, 'qual')
-                                    """, (track, vehicle, qual_ratio, midpoint))
+                                        INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type, ai_level)
+                                        VALUES (?, ?, ?, ?, 'qual', ?)
+                                    """, (track, vehicle, qual_ratio, midpoint, ai_level))
                                     qual_added += 1
                             else:
                                 cursor.execute("""
-                                    INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type)
-                                    VALUES (?, ?, ?, ?, 'qual')
-                                """, (track, vehicle, qual_ratio, midpoint))
+                                    INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type, ai_level)
+                                    VALUES (?, ?, ?, ?, 'qual', ?)
+                                """, (track, vehicle, qual_ratio, midpoint, ai_level))
                                 qual_added += 1
                     except (ValueError, KeyError):
                         pass
@@ -288,20 +292,21 @@ class ImportTab(tk.Frame):
                                 cursor.execute("""
                                     SELECT COUNT(*) FROM data_points 
                                     WHERE track = ? AND vehicle_class = ? AND ratio = ? AND lap_time = ? AND session_type = 'race'
-                                """, (track, vehicle, race_ratio, midpoint))
+                                    AND ((? IS NULL AND ai_level IS NULL) OR ai_level = ?)
+                                """, (track, vehicle, race_ratio, midpoint, ai_level, ai_level))
                                 if cursor.fetchone()[0] > 0:
                                     race_skipped += 1
                                 else:
                                     cursor.execute("""
-                                        INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type)
-                                        VALUES (?, ?, ?, ?, 'race')
-                                    """, (track, vehicle, race_ratio, midpoint))
+                                        INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type, ai_level)
+                                        VALUES (?, ?, ?, ?, 'race', ?)
+                                    """, (track, vehicle, race_ratio, midpoint, ai_level))
                                     race_added += 1
                             else:
                                 cursor.execute("""
-                                    INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type)
-                                    VALUES (?, ?, ?, ?, 'race')
-                                """, (track, vehicle, race_ratio, midpoint))
+                                    INSERT INTO data_points (track, vehicle_class, ratio, lap_time, session_type, ai_level)
+                                    VALUES (?, ?, ?, ?, 'race', ?)
+                                """, (track, vehicle, race_ratio, midpoint, ai_level))
                                 race_added += 1
                     except (ValueError, KeyError):
                         pass

@@ -484,13 +484,16 @@ class LiveAITunerTestHarness:
     def _update_aiw_ratios(self, aiw_path: Path, qual_ratio: float, race_ratio: float) -> bool:
         """Patch QualRatio and RaceRatio values inside the AIW file in-place."""
         try:
+            from core_aiw_utils import ensure_aiw_has_ratios
+            ensure_aiw_has_ratios(aiw_path)
+
             raw = aiw_path.read_bytes()
             content = raw.replace(b"\x00", b"").decode("utf-8", errors="ignore")
 
             original = content
 
             def _replace_ratio(text: str, key: str, value: float) -> Tuple[str, bool]:
-                pattern = rf'({re.escape(key)}\s*=\s*\(?)\s*[0-9.eE+-]+\s*(\)?)'
+                pattern = rf'({re.escape(key)}[ \t]*=[ \t]*\(?)[ \t]*[0-9.eE+-]+[ \t]*(\)?)'
                 new_text, n = re.subn(
                     pattern,
                     lambda m: f"{m.group(1)}{value:.6f}{m.group(2)}",

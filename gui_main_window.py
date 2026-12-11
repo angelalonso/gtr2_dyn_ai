@@ -22,7 +22,7 @@ from gui_ratio_panel import RatioPanel
 from core_database import CurveDatabase
 from core_database import connect_database
 from core_math import DEFAULT_A_VALUE, ratio_from_time, clamp_ratio, calculate_b_from_point, get_formula_string
-from core_aiw_utils import update_aiw_ratio
+from core_aiw_utils import update_aiw_ratio, ensure_aiw_has_ratios
 from core_config import (
     get_config_with_defaults, get_results_directory_path, get_poll_interval,
     get_db_path, create_default_config_if_missing, get_base_path,
@@ -791,10 +791,14 @@ class MainWindowTk:
         return aiw_path
 
     def read_aiw_ratios(self, aiw_path: Path) -> tuple:
-        qual_ratio = None
-        race_ratio = None
+        # Missing entries are treated as 1.000000 and added to the AIW so the
+        # UI and subsequent updates always have a ratio to work with.
+        qual_ratio = 1.0
+        race_ratio = 1.0
         
         try:
+            ensure_aiw_has_ratios(aiw_path, self.backup_dir)
+
             with open(aiw_path, 'r', encoding='utf-8', errors='ignore') as f:
                 content = f.read()
             

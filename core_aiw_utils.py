@@ -239,13 +239,31 @@ def update_aiw_ratio(aiw_path: Path, ratio_name: str, new_ratio: float, backup_d
         with _aiw_lock(aiw_path):
             raw = aiw_path.read_bytes()
             content = raw.replace(b"\x00", b"").decode("utf-8", errors="ignore")
-            pattern = rf'({re.escape(ratio_name)}\s*=\s*\(?)\s*[0-9.eE+-]+\s*(\)?)'
-            new_content, count = re.subn(
-                pattern,
-                lambda m: f"{m.group(1)}{new_ratio:.6f}{m.group(2)}",
-                content,
-                flags=re.IGNORECASE
-            )
+            pattern = rf'({re.escape(ratio_name)}[ \t]*=[ \t]*\(?)[ \t]*[0-9.eE+-]+[ \t]*(\)?)'
+
+            def substitute_ratio(text: str) -> Tuple[str, int]:
+                return re.subn(
+                    pattern,
+                    lambda m: f"{m.group(1)}{new_ratio:.6f}{m.group(2)}",
+                    text,
+                    flags=re.IGNORECASE
+                )
+
+            new_content, count = substitute_ratio(content)
+            if count == 0:
+                # The AIW may not define this ratio at all. Add the missing
+                # QualRatio/RaceRatio entries (default 1.000000) and retry.
+                logger.info(
+                    "%s not found in %s; adding missing ratio entries",
+                    ratio_name, aiw_path.name,
+                )
+                if not ensure_aiw_has_ratios(aiw_path, backup_dir):
+                    logger.warning(f"Could not add {ratio_name} to {aiw_path.name}")
+                    return False
+                raw = aiw_path.read_bytes()
+                content = raw.replace(b"\x00", b"").decode("utf-8", errors="ignore")
+                new_content, count = substitute_ratio(content)
+
             if count == 0:
                 logger.warning(f"Could not find {ratio_name} pattern in {aiw_path.name}")
                 return False
@@ -307,36 +325,53 @@ def ensure_aiw_has_ratios(aiw_path: Path, backup_dir: Optional[Path] = None) -> 
                 shutil.copy2(aiw_path, backup_path)
                 logger.debug(f"Created backup before adding ratios: {backup_path}")
         
-        waypoint_pattern = re.compile(r'(\[Waypoint\](.*?)(?=\[|$))', re.DOTALL | re.IGNORECASE)
-        waypoint_match = waypoint_pattern.search(content)
-        
-        if not waypoint_match:
-            logger.warning(f"Cannot find Waypoint section in {aiw_path.name}")
-            return False
-        
-        waypoint_section = waypoint_match.group(1)
-        waypoint_start = waypoint_match.start()
-        
-        insert_pos = waypoint_start + len("[Waypoint]")
-        best_adjust_match = re.search(r'BestAdjust\s*=', waypoint_section, re.IGNORECASE)
+        newline = "\r\n" if "\r\n" in content else "\n"
+
+        # Prefer inserting directly below BestAdjust, otherwise directly above
+        # AIRange, otherwise immediately below the [Waypoint] header.
+        insert_pos = None
+        best_adjust_match = re.search(
+            r'^[ \t]*BestAdjust[^\r\n]*(?:\r?\n|$)', content,
+            re.IGNORECASE | re.MULTILINE,
+        )
         if best_adjust_match:
-            line_end = waypoint_section.find('\n', best_adjust_match.end())
-            if line_end != -1:
-                insert_pos = waypoint_start + line_end + 1
-        
+            insert_pos = best_adjust_match.end()
+        else:
+            airange_match = re.search(
+                r'^[ \t]*AIRange[^\r\n]*', content,
+                re.IGNORECASE | re.MULTILINE,
+            )
+            if airange_match:
+                insert_pos = content.rfind("\n", 0, airange_match.start()) + 1
+            else:
+                waypoint_match = re.search(
+                    r'^[ \t]*\[Waypoint\][^\r\n]*(?:\r?\n|$)', content,
+                    re.IGNORECASE | re.MULTILINE,
+                )
+                if not waypoint_match:
+                    logger.warning(f"Cannot find Waypoint section in {aiw_path.name}")
+                    return False
+                insert_pos = waypoint_match.end()
+
         lines_to_insert = []
         if not has_qual:
             lines_to_insert.append("QualRatio = 1.000000")
         if not has_race:
             lines_to_insert.append("RaceRatio = 1.000000")
-        
+
         if lines_to_insert:
-            insert_text = "\n" + "\n".join(lines_to_insert)
+            insert_text = newline.join(lines_to_insert) + newline
             new_content = content[:insert_pos] + insert_text + content[insert_pos:]
             with _aiw_lock(aiw_path):
                 _atomic_write(aiw_path, new_content)
             logger.info(f"Added missing ratios to {aiw_path.name}: {lines_to_insert}")
-        
+
+            verify = aiw_path.read_bytes().replace(b"\x00", b"").decode("utf-8", errors="ignore")
+            if (re.search(r'QualRatio\s*=', verify, re.IGNORECASE) is None or
+                    re.search(r'RaceRatio\s*=', verify, re.IGNORECASE) is None):
+                logger.error("AIW verification failed after adding missing ratios")
+                return False
+
         return True
         
     except Exception as e:

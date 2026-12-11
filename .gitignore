@@ -1,6 +1,7 @@
 build/**
 dist/**
 Pipfile.lock
+tests/__pycache__/**
 __pycache__/**
 track_formulas/**
 logs/**

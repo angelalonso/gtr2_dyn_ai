@@ -285,11 +285,18 @@ class DataExtractor:
             return
         
         try:
+            # Add any missing ratio entries (default 1.000000) before reading.
+            ensure_aiw_has_ratios(data.aiw_path)
+
             with open(data.aiw_path, 'rb') as f:
                 raw = f.read()
             
             content = raw.replace(b'\x00', b'').decode('utf-8', errors='ignore')
             logger.debug(f"[EXTRACTOR] AIW content length: {len(content)}")
+            
+            # A missing ratio is interpreted as 1.000000.
+            data.qual_ratio = 1.0
+            data.race_ratio = 1.0
             
             wp_match = self.WAYPOINT_PATTERN.search(content)
             if wp_match:
@@ -300,11 +307,15 @@ class DataExtractor:
                 if q_match:
                     data.qual_ratio = float(q_match.group(1))
                     logger.info(f"[EXTRACTOR] QualRatio from AIW: {data.qual_ratio:.6f}")
+                else:
+                    logger.info("[EXTRACTOR] QualRatio missing, defaulting to 1.000000")
                 
                 r_match = self.RACE_RATIO_PATTERN.search(section)
                 if r_match:
                     data.race_ratio = float(r_match.group(1))
                     logger.info(f"[EXTRACTOR] RaceRatio from AIW: {data.race_ratio:.6f}")
+                else:
+                    logger.info("[EXTRACTOR] RaceRatio missing, defaulting to 1.000000")
             else:
                 logger.warning(f"[EXTRACTOR] No Waypoint section found in AIW")
                     
